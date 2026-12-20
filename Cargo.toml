@@ -1,0 +1,45 @@
+[package]
+name = "audio-plugin-keyboard"
+version = "0.1.0"
+edition = "2024"
+build = "build.rs"
+
+[dependencies]
+# Same eframe and features as cat-smf-editor.
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "web_screen_reader", "x11"] }
+# Audio output (WASAPI on Windows).
+cpal = "0.15"
+libloading = "0.8"
+# Used by the shared surge_data_home.rs.
+sha2 = "0.10"
+# Used by the shared chain settings and plugin identity.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Used by the shared ffi.rs (plugin window thumbnails).
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Plugin path comparison (shared/chain_settings.rs) and Dexed cartridge paths of catalog patches.
+cmrt-core = { path = "../clap-mml-play-server/core-lib", default-features = false }
+# The patch catalog: candidates for a random patch and the drum rows, and their states.
+cmrt-patches = { path = "../clap-mml-render-tui/patches" }
+cmrt-tui-core = { path = "../clap-mml-render-tui/tui-core" }
+# Builds cmrt's catalog from its portable/ files when absent.
+cmrt-catalog-portable = { path = "../clap-mml-render-tui/catalog-portable" }
+rand = "0.8"
+# Used by the shared surge_macros.rs and instrument_macros.rs; the same version as the player.
+quick-xml = "0.41"
+# The dock: tabs that split and move. The same version as repl-plugin-player.
+egui_tiles = "=0.19.0"
+# layout-auto.toml, in the same form and version as repl-plugin-player.
+toml = "=1.2.1"
+# The command palette's search, with the same versions as cat-plugin-player.
+regex = "1"
+rustmigemo = { git = "https://github.com/oguna/rustmigemo.git", rev = "121101dfcfd9465c998ba53fabe43773b14bf868" }
+
+[lints.rust]
+# The shared ffi.rs tests the sibling apps' feature; this app never enables it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("recording-mode"))'] }
+
+# cmrt-patches takes the server crates from git; use the same local checkout.
+[patch."https://github.com/cat2151/clap-mml-play-server"]
+cmrt-core = { path = "../clap-mml-play-server/core-lib" }
+cmrt-server-config = { path = "../clap-mml-play-server/server-config" }

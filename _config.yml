@@ -1,0 +1,11 @@
+title: "audio-plugin-keyboard"
+description: "audio-plugin-keyboard"
+theme: jekyll-theme-slate
+github:
+  is_project_page: true
+  repository_url: https://github.com/cat2151/audio-plugin-keyboard
+plugins:
+  - jekyll-sitemap
+exclude:
+  - generated-docs/development-status-generated-prompt.md
+  - generated-docs/project-overview-generated-prompt.md
