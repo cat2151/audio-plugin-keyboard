@@ -1,5 +1,6 @@
 //! Pads pressed during a session, split into one take per loop lap.
 use super::{IS_EMPTY, Pad, Range, Settings, TIME_OVERFLOW, control, note, pitches, ticks, timing};
+use crate::i18n;
 use crate::smf::model::Event;
 use std::time::Duration;
 
@@ -53,7 +54,7 @@ impl Recorder {
     pub fn new(division: u16, settings: Settings) -> Result<Self, String> {
         timing(division, settings.tempo)?;
         if matches!(settings.range, Range::Loop { measures: 0 }) {
-            return Err("Loop録音には1小節以上が必要です".into());
+            return Err(i18n::t("error_loop_measures").into());
         }
         Ok(Self {
             division,
@@ -186,7 +187,7 @@ impl Recorder {
             lap.on[p] = Some(tick);
             lap.events.push(note(tick, pitch, velocity));
         } else if let Some(start) = lap.on[p].take() {
-            let tick = local.max(start.checked_add(1).ok_or(TIME_OVERFLOW)?);
+            let tick = local.max(start.checked_add(1).ok_or_else(|| i18n::t(TIME_OVERFLOW))?);
             lap.released[p] = tick;
             lap.events.push(note(tick, pitch, 0));
         }
@@ -216,7 +217,7 @@ impl Recorder {
     /// `sweep`.
     pub fn commit(&self, sweep: Duration) -> Result<Vec<Take>, String> {
         if !self.held.is_empty() || self.laps.iter().any(|l| l.on.iter().any(Option::is_some)) {
-            return Err("録音中に押さえたままのnoteがあります".into());
+            return Err(i18n::t("error_recording_held").into());
         }
         let laps = self
             .laps
@@ -224,7 +225,7 @@ impl Recorder {
             .enumerate()
             .filter(|(_, l)| !l.events.is_empty());
         if laps.clone().next().is_none() {
-            return Err(IS_EMPTY.into());
+            return Err(i18n::t(IS_EMPTY).into());
         }
         let measure = u64::from(self.division) * 4;
         let grid = if self.settings.quantize {

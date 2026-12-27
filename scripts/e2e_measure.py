@@ -118,7 +118,7 @@ def read_trace():
 def launch(env):
     """One start and close; the stages of its trace, or a reason it failed."""
     TRACE.unlink(missing_ok=True)
-    process = subprocess.Popen([str(EXE)], env=env)
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     try:
         hwnd = wait_window(process)
         if hwnd is None:

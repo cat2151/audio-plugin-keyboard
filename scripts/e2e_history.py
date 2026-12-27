@@ -10,6 +10,7 @@ Run 2: Ctrl+J opens the pane again; Enter makes its first row the Loop, so the N
 12-09 #1 repeats on the keyboard's lane and is heard; Down and Space audition the next row, the
 Note On of 12-09 #2. So the pins were listed first and in their order. The pins file is the same
 after the app has closed. A screenshot of the keyboard window is kept in target/e2e/history.
+In both runs the keys go in once the app has settled (see e2e_keys.py).
 """
 
 import ctypes
@@ -25,7 +26,6 @@ from e2e_companions import KEYEVENTF_EXTENDEDKEY, VK_CONTROL
 from e2e_keys import (
     KEYEVENTF_KEYUP,
     KEYEVENTF_SCANCODE,
-    READY_TIMEOUT,
     Probe,
     bring_to_front,
     key_input,
@@ -197,16 +197,15 @@ def run(step):
     """Launches the app, runs `step(pid, keyboard, probe)`, closes it; returns an error or None."""
     PROBE.unlink(missing_ok=True)
     env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
-    process = subprocess.Popen([str(EXE)], env=env)
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     probe = Probe(PROBE)
     try:
         hwnd = wait_window(process)
         if hwnd is None:
             return f"no '{TITLE}' window (exit code {process.poll()})"
-        deadline = time.monotonic() + READY_TIMEOUT
-        while probe.pad is None and time.monotonic() < deadline:
-            probe.lines()
-            time.sleep(0.05)
+        error = probe.wait_settled()
+        if error:
+            return error
         if not bring_to_front(hwnd):
             return "the keyboard window did not come to the front"
         time.sleep(0.2)

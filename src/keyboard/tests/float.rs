@@ -35,10 +35,10 @@ fn the_menu_opens_and_closes_the_piano() {
     let (ctx, mut s) = open();
     click_text(&ctx, &mut s, "☰", egui::PointerButton::Primary);
     click_text(&ctx, &mut s, "Piano", egui::PointerButton::Primary);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard, Pane::Piano]);
+    assert_eq!(s.dock.panes(), WITH_PIANO);
     click_text(&ctx, &mut s, "☰", egui::PointerButton::Primary);
     click_text(&ctx, &mut s, "Piano", egui::PointerButton::Primary);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    assert_eq!(s.dock.panes(), DEFAULT);
 }
 
 const FLOAT: &str = "フローティングする";
@@ -70,7 +70,7 @@ fn the_piano_floats_from_its_tab_sounds_by_mouse_there_and_docks_back() {
     );
     run(&ctx, &mut s, vec![], true);
     float(&ctx, &mut s, "Piano");
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    assert_eq!(s.dock.panes(), DEFAULT);
     assert_eq!(s.dock.floating_panes(), [Pane::Piano]);
     assert!(s.dock.has(Pane::Piano));
     // The main window gives back the height the piano took.
@@ -86,7 +86,7 @@ fn the_piano_floats_from_its_tab_sounds_by_mouse_there_and_docks_back() {
     click_text(&ctx, &mut s, DOCK, egui::PointerButton::Primary);
     assert!(s.dock.floating_panes().is_empty());
     // Back as a tab of the main window's focused group.
-    assert_eq!(s.dock.panes(), [Pane::Keyboard, Pane::Piano]);
+    assert_eq!(s.dock.panes(), WITH_PIANO);
     assert_eq!(s.dock.group(Pane::Keyboard), s.dock.group(Pane::Piano));
 }
 
@@ -101,11 +101,14 @@ fn a_floating_keyboard_plays_while_its_window_has_the_keys() {
     );
     run(&ctx, &mut s, vec![], true);
     float(&ctx, &mut s, "Keyboard");
-    assert_eq!(s.dock.panes(), [Pane::Settings]);
+    assert_eq!(s.dock.panes(), [Pane::Chain, Pane::Settings]);
     assert_eq!(s.dock.floating_panes(), [Pane::Keyboard]);
     // The new window has the keys.
     assert_eq!(s.dock.focused(), Some(Pane::Keyboard));
     assert!(z_sounds(&ctx, &mut s));
+    // Room beside the floating window, which is drawn inside the main one here.
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("test-window-size"), SIZE * 2.0));
+    run(&ctx, &mut s, vec![], true);
     // Z held while the settings in the main window are clicked is let go.
     run(&ctx, &mut s, vec![press(Key::Z)], true);
     assert_eq!(words(&mut s), [word(60, 86)]);

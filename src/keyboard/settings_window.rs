@@ -71,6 +71,10 @@ pub(super) fn rows(ui: &mut egui::Ui, s: &mut Session) -> egui::Vec2 {
         .map(|_| ui.painter().add(egui::Shape::Noop))
         .collect();
     let mut spans: Vec<(Group, egui::Rect)> = vec![];
+    // Another row was chosen: it comes into view.
+    let seen = egui::Id::unique("settings-row-seen");
+    let moved = ui.data(|d| d.get_temp(seen)) != Some(s.item);
+    ui.data_mut(|d| d.insert_temp(seen, s.item));
     let grid = egui::Grid::new("recording-setup").show(ui, |ui| {
         for (n, &item) in rows.iter().enumerate() {
             if n > 0 && rows[n - 1].group() != item.group() {
@@ -85,6 +89,9 @@ pub(super) fn rows(ui: &mut egui::Ui, s: &mut Session) -> egui::Vec2 {
             };
             let label = egui::RichText::new(item.label()).color(color);
             let name = ui.selectable_label(item == s.item, label);
+            if moved && item == s.item {
+                name.scroll_to_me(None);
+            }
             if name.clicked() && enabled {
                 s.item = item;
                 if item.group() == Group::Window {

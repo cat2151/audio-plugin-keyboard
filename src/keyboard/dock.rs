@@ -1,7 +1,7 @@
-//! The window as `egui_tiles`: the keyboard, the settings, the piano and the history are tabs
-//! that can be split, moved, folded and floated in OS windows of their own. Keys go to the
-//! active pane of the focused tabs of the focused window.
-use super::{Session, analysis_panes, history_window, piano, window};
+//! The window as `egui_tiles`: the instrument with its effects, the keyboard, the settings, the
+//! piano and the history are tabs that can be split, moved, folded and floated in OS windows of
+//! their own. Keys go to the active pane of the focused tabs of the focused window.
+use super::{Session, analysis_panes, arpeggio, effects, history_window, piano, window};
 use eframe::egui;
 use egui_tiles::{Container, Linear, LinearDir, Tile, TileId, Tiles, Tree};
 use std::collections::{HashMap, HashSet};
@@ -11,20 +11,28 @@ mod file;
 mod finder;
 mod float;
 mod geometry;
+pub(super) mod layout_history;
 mod panes;
 mod persist;
+pub(super) mod picker;
 
 pub(super) use float::Host;
 pub(super) use panes::show;
 use panes::{Panes, draw, title};
 pub(super) use persist::LayoutFile;
+pub(super) use picker::Picker;
 
 /// The height of each tab bar.
 pub(super) const TAB_BAR: f32 = 24.0;
 /// Between two tabs side by side.
 const GAP: f32 = 1.0;
 /// The window with the keyboard alone.
-pub const SIZE: egui::Vec2 = egui::vec2(window::PANE.x, window::PANE.y + TAB_BAR);
+const KEYBOARD_ALONE: egui::Vec2 = egui::vec2(window::PANE.x, window::PANE.y + TAB_BAR);
+/// The window with the default layout.
+pub const SIZE: egui::Vec2 = egui::vec2(
+    window::PANE.x,
+    effects::PANE.y + TAB_BAR + GAP + KEYBOARD_ALONE.y,
+);
 /// Until the settings rows are first measured.
 const SETTINGS: egui::Vec2 = egui::vec2(420.0, 380.0);
 const HISTORY: egui::Vec2 = egui::vec2(560.0, 420.0);
@@ -38,11 +46,14 @@ pub(super) enum Pane {
     Oscilloscope,
     Lissajous,
     Spectrum,
+    /// The instrument and its effects.
+    Chain,
+    Arpeggio,
 }
 
 impl Pane {
     /// What a new tab group of the pane takes, its tab bar included.
-    fn room(self) -> egui::Vec2 {
+    pub(super) fn room(self) -> egui::Vec2 {
         let inner = match self {
             Self::Keyboard => window::PANE,
             Self::Settings => SETTINGS,
@@ -51,14 +62,22 @@ impl Pane {
             Self::Oscilloscope => analysis_panes::OSCILLOSCOPE,
             Self::Lissajous => analysis_panes::LISSAJOUS,
             Self::Spectrum => analysis_panes::SPECTRUM,
+            Self::Chain => effects::PANE,
+            Self::Arpeggio => arpeggio::SIZE,
         };
         inner + egui::vec2(0.0, TAB_BAR)
     }
 
-    /// Opened beside the keyboard: the piano below it, the others to its right.
+    /// Its keys play the pads.
+    pub(super) fn plays(self) -> bool {
+        !matches!(self, Self::Settings | Self::History)
+    }
+
+    /// Opened beside the keyboard: the instrument and its effects above it, the piano and the
+    /// arpeggio below it, the others to its right.
     fn side(self) -> LinearDir {
         match self {
-            Self::Piano => LinearDir::Vertical,
+            Self::Piano | Self::Chain | Self::Arpeggio => LinearDir::Vertical,
             Self::Keyboard
             | Self::Settings
             | Self::History
@@ -138,11 +157,18 @@ fn simplification() -> egui_tiles::SimplificationOptions {
 }
 
 impl Default for Layout {
-    /// The keyboard alone.
+    /// The instrument and its effects above the keyboard, which has the keys.
     fn default() -> Self {
         let mut tiles = Tiles::default();
-        let keyboard = tiles.insert_pane(Pane::Keyboard);
-        let root = tiles.insert_tab_tile(vec![keyboard]);
+        let groups = [Pane::Chain, Pane::Keyboard].map(|pane| {
+            let child = tiles.insert_pane(pane);
+            (tiles.insert_tab_tile(vec![child]), pane.room().y)
+        });
+        let mut column = Linear::new(LinearDir::Vertical, groups.map(|(g, _)| g).to_vec());
+        for (group, height) in groups {
+            column.shares.set_share(group, height);
+        }
+        let root = tiles.insert_container(column);
         Self {
             tree: Tree::new(egui::Id::unique("keyboard-dock"), root, tiles),
             focus: None,
@@ -236,6 +262,7 @@ impl Layout {
             return group;
         };
         let dir = pane.side();
+        let after = usize::from(pane != Pane::Chain);
         let along = |v: egui::Vec2| match dir {
             LinearDir::Horizontal => v.x,
             LinearDir::Vertical => v.y,
@@ -252,12 +279,14 @@ impl Layout {
                     l.shares.set_share(c, extent(tiles, c));
                 }
                 let at = l.children.iter().position(|&c| c == anchor).unwrap_or(0);
-                l.children.insert(at + 1, group);
+                l.children.insert(at + after, group);
                 l.shares.set_share(group, along(room));
                 *tiles.get_mut(parent.unwrap()).unwrap() = Tile::Container(Container::Linear(l));
             }
             _ => {
-                let mut l = Linear::new(dir, vec![anchor, group]);
+                let mut children = vec![anchor];
+                children.insert(after, group);
+                let mut l = Linear::new(dir, children);
                 l.shares.set_share(anchor, extent(tiles, anchor));
                 l.shares.set_share(group, along(room));
                 let linear = tiles.insert_container(Container::Linear(l));
@@ -345,7 +374,10 @@ fn freed(tiles: &Tiles<Pane>, tile: TileId) -> Option<Resize> {
         LinearDir::Horizontal => egui::vec2(-(size.x + GAP), 0.0),
         LinearDir::Vertical => egui::vec2(0.0, -(size.y + GAP)),
     };
-    Some(Resize::By { add, min: SIZE })
+    Some(Resize::By {
+        add,
+        min: KEYBOARD_ALONE,
+    })
 }
 
 /// Brings `pane` to the front, opening it beside the keyboard if it is closed; `focus` sends
@@ -386,9 +418,16 @@ pub(super) fn toggle(s: &mut Session, pane: Pane, focus: bool) {
     }
 }
 
-/// Back to the keyboard alone, in a window of its size.
+/// Back to the default layout, in a window of its size, once the layout it replaces is kept in the
+/// layout history; while the layout file does not read, without keeping it.
 pub(super) fn reset(s: &mut Session) {
     if s.dock.wait(Later::Reset) {
+        return;
+    }
+    if let Some(file) = s.layout_file.as_ref().filter(|f| f.error.is_empty())
+        && let Err(error) = file.archive(&s.dock)
+    {
+        s.fail(error);
         return;
     }
     s.dock = Layout::default();

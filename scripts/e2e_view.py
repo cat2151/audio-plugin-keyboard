@@ -1,7 +1,7 @@
 """The keyboard pane's view survives a restart.
 
 The exe runs with LOCALAPPDATA under target/e2e/view (kept between runs, see e2e_launch.py).
-Keys go in by scancode, as in e2e_palette.py.
+Keys go in by scancode once the app has settled, as in e2e_palette.py.
 1. A new keyboard writes `"view": "Simple"` into status.json.
 2. Ctrl+Shift+P, `full`, Enter writes `"view": "Full"` within 3 s; WM_CLOSE ends the app with
    exit code 0.
@@ -17,10 +17,11 @@ import sys
 import time
 
 import e2e_palette
-from e2e_keys import bring_to_front
+from e2e_keys import bring_to_front, wait_settled
 from e2e_launch import EXE, ROOT, TITLE, forget_workspace, wait_for, wait_window
 
 LOCAL = ROOT / "target" / "e2e" / "view" / "local"
+PROBE = ROOT / "target" / "e2e" / "view" / "probe.txt"
 STATUS = LOCAL / "audio-plugin-keyboard" / "status.json"
 SAVED_WITHIN = 3.0
 
@@ -35,8 +36,9 @@ def view():
 
 def start():
     """The process and its keyboard window, or (process, None)."""
-    env = dict(os.environ, LOCALAPPDATA=str(LOCAL))
-    process = subprocess.Popen([str(EXE)], env=env)
+    PROBE.unlink(missing_ok=True)
+    env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     return process, wait_window(process)
 
 
@@ -45,6 +47,9 @@ def first_run(hwnd):
     if not wait_for(lambda: view() == "Simple", SAVED_WITHIN):
         return f"1: a new keyboard's status.json holds view {view()!r}, not 'Simple'"
     print("1: new keyboard -> view Simple")
+    error = wait_settled(PROBE)
+    if error:
+        return error
     if not bring_to_front(hwnd):
         return "the keyboard window did not come to the front"
     time.sleep(0.2)

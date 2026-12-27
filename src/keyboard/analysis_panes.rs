@@ -30,18 +30,22 @@ pub(super) struct Seen {
     running: bool,
 }
 
-/// Some pane that reads the analysis is open.
-pub(super) fn wanted(s: &Session) -> bool {
-    PANES.into_iter().any(|pane| s.dock.has(pane))
-}
+impl Session {
+    /// A pane that shows the analysis of the output is open; the caller keeps the analysis
+    /// running meanwhile.
+    pub fn analyzing(&self) -> bool {
+        PANES.into_iter().any(|pane| self.dock.has(pane))
+    }
 
-pub(super) fn see(s: &mut Session, scope: Option<&Scope>) {
-    s.analysis = Seen {
-        scope: scope.and_then(Scope::display),
-        lissajous: scope.and_then(Scope::lissajous),
-        spectrum: scope.and_then(Scope::spectrum),
-        running: scope.is_some(),
-    };
+    /// The analysis the panes draw from now on; none while it is stopped.
+    pub fn see_analysis(&mut self, scope: Option<&Scope>) {
+        self.analysis = Seen {
+            scope: scope.and_then(Scope::display),
+            lissajous: scope.and_then(Scope::lissajous),
+            spectrum: scope.and_then(Scope::spectrum),
+            running: scope.is_some(),
+        };
+    }
 }
 
 /// cat-plugin-player's `scope_contents` without its menu: its default 4 cycles, the similarity

@@ -43,6 +43,8 @@ fn z_sounds(ctx: &egui::Context, s: &mut Session) -> bool {
 fn the_piano_folds_by_its_chevron_and_the_keyboard_takes_the_height_left() {
     let (ctx, mut s) = open();
     // One group: nothing to fold.
+    crate::keyboard::dock::close(&mut s, Pane::Chain);
+    run(&ctx, &mut s, vec![], true);
     assert!(chevrons(&run(&ctx, &mut s, vec![], true)).is_empty());
     run(&ctx, &mut s, ctrl(Key::Period), true);
     let output = run(&ctx, &mut s, vec![], true);
@@ -78,29 +80,34 @@ fn f6_moves_the_keys_between_groups_and_ctrl_f6_folds_the_focused_one() {
         true,
     );
     run(&ctx, &mut s, vec![], true);
-    // The keyboard with the settings at its right, the piano below both.
-    let order = [Pane::Keyboard, Pane::Settings, Pane::Piano];
+    // The effects above the keyboard with the settings at its right, the piano below both.
     assert_eq!(s.dock.focused(), Some(Pane::Keyboard));
     assert!(z_sounds(&ctx, &mut s));
-    for (pane, sounds) in [(Pane::Settings, false), (Pane::Piano, true)] {
+    for (pane, sounds) in [
+        (Pane::Settings, false),
+        (Pane::Piano, true),
+        (Pane::Chain, true),
+    ] {
         run(&ctx, &mut s, f6(Modifiers::NONE), true);
         assert_eq!(s.dock.focused(), Some(pane));
         assert_eq!(z_sounds(&ctx, &mut s), sounds, "{pane:?}");
     }
     run(&ctx, &mut s, f6(Modifiers::NONE), true);
-    assert_eq!(s.dock.focused(), Some(order[0]));
-    run(&ctx, &mut s, f6(Modifiers::SHIFT), true);
+    assert_eq!(s.dock.focused(), Some(Pane::Keyboard));
+    for _ in 0..2 {
+        run(&ctx, &mut s, f6(Modifiers::SHIFT), true);
+    }
     assert_eq!(s.dock.focused(), Some(Pane::Piano));
-    // Folding the piano sends the keys to the next open group, round to the keyboard.
+    // Folding the piano sends the keys to the next open group, round to the first.
     run(&ctx, &mut s, f6(Modifiers::CTRL), true);
     assert!(s.dock.is_folded(Pane::Piano));
-    assert_eq!(s.dock.focused(), Some(Pane::Keyboard));
+    assert_eq!(s.dock.focused(), Some(Pane::Chain));
     assert!(z_sounds(&ctx, &mut s));
     // F6 passes over the strip.
-    run(&ctx, &mut s, f6(Modifiers::NONE), true);
-    assert_eq!(s.dock.focused(), Some(Pane::Settings));
-    run(&ctx, &mut s, f6(Modifiers::NONE), true);
-    assert_eq!(s.dock.focused(), Some(Pane::Keyboard));
+    for pane in [Pane::Keyboard, Pane::Settings, Pane::Chain] {
+        run(&ctx, &mut s, f6(Modifiers::NONE), true);
+        assert_eq!(s.dock.focused(), Some(pane));
+    }
 }
 
 #[test]
@@ -110,9 +117,11 @@ fn with_every_group_folded_no_pad_sounds_but_the_window_keys_work() {
     run(&ctx, &mut s, ctrl(Key::Period), true);
     run(&ctx, &mut s, vec![], true);
     run(&ctx, &mut s, f6(Modifiers::CTRL), true);
-    assert_eq!(s.dock.focused(), Some(Pane::Piano));
-    run(&ctx, &mut s, f6(Modifiers::CTRL), true);
-    assert!(s.dock.is_folded(Pane::Keyboard) && s.dock.is_folded(Pane::Piano));
+    for pane in [Pane::Piano, Pane::Chain] {
+        assert_eq!(s.dock.focused(), Some(pane));
+        run(&ctx, &mut s, f6(Modifiers::CTRL), true);
+    }
+    assert!(WITH_PIANO.iter().all(|&pane| s.dock.is_folded(pane)));
     assert_eq!(s.dock.focused(), None);
     assert!(!z_sounds(&ctx, &mut s));
     run(&ctx, &mut s, ctrl(Key::Comma), true);

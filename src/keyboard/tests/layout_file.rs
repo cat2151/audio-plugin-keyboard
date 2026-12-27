@@ -5,15 +5,16 @@ use crate::keyboard::dock::Pane;
 use crate::workspace::tests::scratch;
 use std::path::{Path, PathBuf};
 
-/// A scratch directory without a layout file.
-fn directory(name: &str) -> PathBuf {
+/// A scratch directory without a layout file and kept layouts.
+pub(super) fn directory(name: &str) -> PathBuf {
     let dir = scratch(name);
     let _ = std::fs::remove_file(dir.join("layout-auto.toml"));
+    let _ = std::fs::remove_dir_all(dir.join("layouts"));
     dir
 }
 
 /// A session past its first frame, keeping its layout in `dir`.
-fn kept(dir: &Path) -> (egui::Context, Session) {
+pub(super) fn kept(dir: &Path) -> (egui::Context, Session) {
     let ctx = egui::Context::default();
     let mut s = Session::new(|_| false);
     s.keep_layout_in(dir);
@@ -22,16 +23,16 @@ fn kept(dir: &Path) -> (egui::Context, Session) {
 }
 
 /// A frame that polls the file.
-fn poll(ctx: &egui::Context, s: &mut Session) {
+pub(super) fn poll(ctx: &egui::Context, s: &mut Session) {
     s.layout_file.as_mut().unwrap().due();
     run(ctx, s, vec![], true);
 }
 
-fn text(dir: &Path) -> String {
+pub(super) fn text(dir: &Path) -> String {
     std::fs::read_to_string(dir.join("layout-auto.toml")).unwrap()
 }
 
-fn edit(dir: &Path, text: &str) {
+pub(super) fn edit(dir: &Path, text: &str) {
     std::fs::write(dir.join("layout-auto.toml"), text).unwrap();
 }
 
@@ -72,7 +73,7 @@ fn a_layout_with_a_fold_and_a_window_reads_back_the_same() {
     );
 
     let (_, r) = kept(&dir);
-    assert_eq!(r.dock.panes(), [Pane::Keyboard, Pane::Piano]);
+    assert_eq!(r.dock.panes(), WITH_PIANO);
     assert_ne!(r.dock.group(Pane::Keyboard), r.dock.group(Pane::Piano));
     assert_eq!(r.dock.floating_panes(), [Pane::Settings]);
     assert!(r.dock.is_folded(Pane::Piano));
@@ -108,15 +109,15 @@ fn an_edit_of_the_file_is_applied_at_the_next_poll() {
     );
     poll(&ctx, &mut s);
     assert_eq!(s.dock.floating_panes(), [Pane::Piano]);
-    // A text without a tree is the keyboard alone.
+    // A text without a tree is the default layout.
     edit(&dir, "");
     poll(&ctx, &mut s);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    assert_eq!(s.dock.panes(), DEFAULT);
     assert!(s.dock.floating_panes().is_empty());
 }
 
 /// The red lines of the keyboard pane.
-fn red_lines(ctx: &egui::Context, s: &mut Session) -> Vec<String> {
+pub(super) fn red_lines(ctx: &egui::Context, s: &mut Session) -> Vec<String> {
     let output = run(ctx, s, vec![], true);
     let red = ctx.global_style().visuals.error_fg_color;
     (output.shapes.iter())
@@ -154,7 +155,7 @@ fn a_text_that_does_not_read_is_shown_and_left_alone() {
     ] {
         edit(&dir, broken);
         poll(&ctx, &mut s);
-        assert_eq!(s.dock.panes(), [Pane::Keyboard, Pane::Piano], "{broken}");
+        assert_eq!(s.dock.panes(), WITH_PIANO, "{broken}");
         let lines = red_lines(&ctx, &mut s);
         assert!(
             (lines.iter()).any(|l| l.starts_with("layout-auto.toml: ") && l.contains(why)),
@@ -184,11 +185,11 @@ fn a_text_that_does_not_read_is_shown_and_left_alone() {
 }
 
 #[test]
-fn a_file_that_does_not_read_at_startup_opens_the_keyboard_alone() {
+fn a_file_that_does_not_read_at_startup_opens_the_default_layout() {
     let dir = directory("layout-startup");
     edit(&dir, "[root]\nview = \"foo\"\n");
     let (ctx, mut s) = kept(&dir);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    assert_eq!(s.dock.panes(), DEFAULT);
     assert!(!red_lines(&ctx, &mut s).is_empty());
     // The main window's place of `[main]` is what the window opens with.
     edit(&dir, "[main]\nx = 1\ny = 2\nwidth = 900\nheight = 400\n");

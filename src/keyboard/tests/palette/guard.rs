@@ -149,7 +149,8 @@ fn a_close_request_frame_does_not_open() {
         ..Default::default()
     };
     closing.viewports.insert(egui::ViewportId::ROOT, close);
-    let _ = ctx.run_ui(closing, |ui| frame(ui, &mut s));
+    let mut output = ctx.run_ui(closing, |ui| frame(ui, &mut s));
+    output.textures_delta.clear();
     assert!(!is_open(&ctx));
     run(&ctx, &mut s, ctrl_shift_p(), true);
     assert!(is_open(&ctx));

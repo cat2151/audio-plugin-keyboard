@@ -8,7 +8,7 @@ fn draw(ctx: &egui::Context, size: egui::Vec2) -> egui::FullOutput {
         },
         |ui| {
             let mut commands = vec![
-                Command::new(
+                Command::literal(
                     "random-patch",
                     "Random patch",
                     "ランダムに音色を選択",
@@ -19,7 +19,7 @@ fn draw(ctx: &egui::Context, size: egui::Vec2) -> egui::FullOutput {
                 );
                 23
             ];
-            commands.push(Command::new(
+            commands.push(Command::literal(
                 "next-velocity",
                 "Next velocity",
                 "次のベロシティへ",
@@ -131,7 +131,7 @@ fn moving_the_selection_scrolls_it_into_view() {
     let rows: Vec<Command> = (0..30)
         .map(|i| {
             let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-            Command::new(
+            Command::literal(
                 leak(format!("row-{i}")),
                 leak(format!("Row {i}")),
                 leak(format!("行 {i}")),

@@ -1,7 +1,8 @@
 """The `--containers` step of e2e_keys.py: a new Drum container by its keys, and switching back.
 
 Checks, with the keyboard window in front, from the UMP words the probe file shows: Ctrl+Shift+N,
-Down, Enter create a Drum container whose chain joins the stream as lane 1, and its `z` plays
+Down, Enter create a Drum container whose chain joins the stream as lane 1; once its rows are
+open (the app has settled again, see e2e_keys.py) its `z` plays
 the kick (GM 36) there and is heard (peak > 0.01, then < 0.001 after the release); Left goes
 back to the first container, whose `z` plays C4 on lane 0. A screenshot of the dialog goes to
 target/e2e/keys/new-container.png.
@@ -16,8 +17,6 @@ SCAN_N = 0x31
 SCAN_DOWN = 0x50
 SCAN_LEFT = 0x4B
 SCAN_ENTER = 0x1C
-# Opening a chain takes about 0.6 s on the UI thread.
-OPEN = 3.0
 NOTE_ON = 0x20900000
 
 
@@ -52,13 +51,13 @@ def check(keyboard, probe, scan_z, play, send, key_input, scancode, keyup):
             probe.lines()
             time.sleep(0.02)
 
+    settled = probe.settled
     tap(SCAN_N, (VK_CONTROL, VK_SHIFT))
     time.sleep(0.3)
     print(f"screenshot: {shoot(keyboard, 'new-container')}")
     tap(SCAN_DOWN, flags=KEYEVENTF_EXTENDEDKEY)
     tap(SCAN_ENTER)
-    settle(OPEN)
-    error = play("drum z", lambda: z(True), lambda: z(False))
+    error = probe.wait_settled(settled) or play("drum z", lambda: z(True), lambda: z(False))
     if error:
         return error
     settle(0.2)

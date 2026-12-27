@@ -1,10 +1,13 @@
 //! Help: the keys the pads and the settings rows do not show, in a window of its own.
 use super::Session;
 use super::view::View;
+use crate::i18n::t;
 use eframe::egui::{self, Color32, RichText};
 use std::time::{Duration, Instant};
 
-pub const TITLE: &str = "ヘルプ";
+pub fn title() -> &'static str {
+    t("help_title")
+}
 const SIZE: egui::Vec2 = egui::vec2(620.0, 680.0);
 /// How long a summoned window blinks its frame.
 const FLASH: Duration = Duration::from_secs(2);
@@ -14,99 +17,143 @@ const MOVE: Color32 = Color32::from_rgb(0x66, 0xd9, 0xef);
 const PLAY: Color32 = Color32::from_rgb(0xa6, 0xe2, 0x2e);
 const SOUND: Color32 = Color32::from_rgb(0xf9, 0x26, 0x72);
 
-type Group = (Color32, &'static [(&'static str, &'static str)]);
+/// A row is the keys and the catalog key of what they do.
+type Row = (&'static str, &'static str);
+type Group = (Color32, &'static [Row]);
 
 const KEYBOARD: [Group; 4] = [
     (
         PLAY,
         &[
-            ("Space", "録音開始"),
-            ("Shift+Space", "録音停止"),
-            ("↑ ↓", "音域"),
-            ("Ctrl+E", "Phrase loop"),
-            ("Ctrl+Enter", "to song"),
+            ("Space", "help_rec_start"),
+            ("Shift+Space", "help_rec_stop"),
+            ("↑ ↓", "help_octave"),
+            ("Ctrl+E", "help_phrase_loop"),
+            ("Ctrl+E", "help_repeat"),
+            ("Ctrl+A", "pane_arpeggio"),
+            ("Esc", "help_arpeggio_stop"),
+            ("Ctrl+Enter", "help_to_song"),
         ],
     ),
     (
         SOUND,
         &[
-            ("← → / Ctrl+P", "Container"),
-            ("Ctrl+Shift+N", "New container"),
-            ("Ctrl+T", "音色選択"),
-            ("Ctrl+X", "Effects"),
-            ("F2", "Random patch"),
-            ("Space / F2", "Random patch"),
-            ("F3", "Macro sweep"),
-            ("Ctrl+V", "Velocity"),
-            ("Ctrl+W", "Modulation"),
+            ("← → / Ctrl+P", "help_container"),
+            ("Ctrl+Shift+N", "help_new_container"),
+            ("Ctrl+T", "help_browse_patches"),
+            ("Ctrl+X", "help_effects"),
+            ("F2", "help_random_patch"),
+            ("Space / F2", "help_random_patch"),
+            ("F3", "help_macro_sweep"),
+            ("Ctrl+V", "help_velocity"),
+            ("Ctrl+W", "help_modulation"),
         ],
     ),
     (
         EDIT,
         &[
-            ("Ctrl+,", "設定"),
-            ("Ctrl+.", "Piano"),
-            ("Ctrl+J", "History"),
-            ("Esc", "録音確定"),
-            ("Shift+Esc", "録音破棄"),
-            ("Ctrl+Shift+P", "コマンドパレット"),
+            ("Ctrl+,", "pane_settings"),
+            ("Ctrl+.", "pane_piano"),
+            ("Ctrl+J", "pane_history"),
+            ("Esc", "help_commit"),
+            ("Shift+Esc", "help_discard"),
+            ("Ctrl+Shift+P", "help_palette"),
         ],
     ),
     (
         MOVE,
         &[
-            ("F6 / Shift+F6", "Pane移動"),
-            ("Ctrl+F6", "Pane折りたたみ"),
-            ("Ctrl+Shift+F6", "折りたたみ検索"),
+            ("F6 / Shift+F6", "help_next_pane"),
+            ("Ctrl+F6", "help_collapse_pane"),
+            ("Ctrl+Shift+F6", "help_find_collapsed"),
         ],
     ),
 ];
 
 /// Rows the Simple view leaves out: their keys do nothing there, or it has a row of its own.
-const FULL_ONLY: [&str; 10] = [
-    "Space",
-    "Shift+Space",
-    "Ctrl+E",
-    "Ctrl+Enter",
-    "← → / Ctrl+P",
-    "Ctrl+Shift+N",
-    "F2",
-    "Ctrl+W",
-    "Esc",
-    "Shift+Esc",
+const FULL_ONLY: [Row; 10] = [
+    ("Space", "help_rec_start"),
+    ("Shift+Space", "help_rec_stop"),
+    ("Ctrl+E", "help_phrase_loop"),
+    ("Ctrl+Enter", "help_to_song"),
+    ("← → / Ctrl+P", "help_container"),
+    ("Ctrl+Shift+N", "help_new_container"),
+    ("F2", "help_random_patch"),
+    ("Ctrl+W", "help_modulation"),
+    ("Esc", "help_commit"),
+    ("Shift+Esc", "help_discard"),
 ];
 /// Rows the Full view leaves out, for the same reasons.
-const SIMPLE_ONLY: [&str; 2] = ["Space / F2", "F3"];
+const SIMPLE_ONLY: [Row; 5] = [
+    ("Space / F2", "help_random_patch"),
+    ("F3", "help_macro_sweep"),
+    ("Ctrl+E", "help_repeat"),
+    ("Ctrl+A", "pane_arpeggio"),
+    ("Esc", "help_arpeggio_stop"),
+];
 
-fn listed(view: View, key: &str) -> bool {
+fn listed(view: View, row: &Row) -> bool {
     match view {
-        View::Simple => !FULL_ONLY.contains(&key),
-        View::Full => !SIMPLE_ONLY.contains(&key),
+        View::Simple => !FULL_ONLY.contains(row),
+        View::Full => !SIMPLE_ONLY.contains(row),
     }
 }
 
-const SETTINGS: [Group; 2] = [
-    (MOVE, &[("↑ ↓", "項目選択")]),
+/// While the row of effects has the keys.
+const EFFECTS: [Group; 2] = [
+    (
+        MOVE,
+        &[
+            ("← → / K J", "help_effect_select"),
+            ("Shift+← → / Shift+K J", "help_effect_move"),
+        ],
+    ),
     (
         EDIT,
         &[
-            ("← →", "値変更"),
-            ("Shift+← →", "大きく変更"),
-            ("Esc", "閉じる"),
+            ("A", "help_effect_add"),
+            ("X", "help_effect_replace"),
+            ("B", "keyboard_effect_bypass"),
+            ("Delete", "help_effect_remove"),
+            ("Enter / Esc", "help_close"),
+        ],
+    ),
+];
+
+const SETTINGS: [Group; 2] = [
+    (MOVE, &[("↑ ↓", "help_select_row")]),
+    (
+        EDIT,
+        &[
+            ("← →", "help_change_value"),
+            ("Shift+← →", "help_change_more"),
+            ("Esc", "help_close"),
         ],
     ),
 ];
 
 const HISTORY: [Group; 3] = [
-    (MOVE, &[("↑ ↓", "phrase選択")]),
-    (PLAY, &[("Space", "試聴")]),
+    (MOVE, &[("↑ ↓", "help_select_phrase")]),
+    (PLAY, &[("Space", "help_preview")]),
     (
         EDIT,
         &[
-            ("Enter", "loop"),
-            ("P", "ピン留め"),
-            ("Ctrl+↑ ↓", "ピンの並べ替え"),
-            ("Esc", "閉じる"),
+            ("Enter", "help_loop"),
+            ("P", "help_pin"),
+            ("Ctrl+↑ ↓", "help_reorder_pins"),
+            ("Esc", "help_close"),
+        ],
+    ),
+];
+
+const LAYOUT_HISTORY: [Group; 2] = [
+    (MOVE, &[("↑ ↓", "help_select_layout")]),
+    (
+        EDIT,
+        &[
+            ("Enter", "help_apply"),
+            ("F2", "help_rename"),
+            ("Esc", "help_revert"),
         ],
     ),
 ];
@@ -135,17 +182,28 @@ pub(super) fn summon(s: &mut Session) {
     help.flash = Some(Instant::now());
 }
 
-fn key_groups(ui: &mut egui::Ui, groups: &[Group], shown: impl Fn(&str) -> bool) {
+fn key_groups(ui: &mut egui::Ui, groups: &[Group], shown: impl Fn(&Row) -> bool) {
     for (i, (color, keys)) in groups.iter().enumerate() {
         if i > 0 {
             ui.end_row();
         }
-        for (key, word) in keys.iter().filter(|(key, _)| shown(key)) {
+        for (key, word) in keys.iter().filter(|row| shown(row)) {
             ui.label(RichText::new(*key).monospace().color(*color));
-            ui.label(*word);
+            ui.label(t(word));
             ui.end_row();
         }
     }
+}
+
+/// What the help window shows for the view `s` is in.
+pub fn contents(ui: &mut egui::Ui, s: &Session) {
+    scrolled(ui, s.view);
+}
+
+fn scrolled(ui: &mut egui::Ui, view: View) {
+    egui::CentralPanel::default().show(ui, |ui| {
+        egui::ScrollArea::both().show(ui, |ui| body(ui, view));
+    });
 }
 
 /// Pads show their keys and the settings window the shortcuts of its rows, so only the rest is
@@ -153,17 +211,37 @@ fn key_groups(ui: &mut egui::Ui, groups: &[Group], shown: impl Fn(&str) -> bool)
 pub(super) fn body(ui: &mut egui::Ui, view: View) {
     ui.heading("Virtual MIDI keyboard");
     egui::Grid::new("keyboard-help").show(ui, |ui| {
-        key_groups(ui, &KEYBOARD, |key| listed(view, key));
+        key_groups(ui, &KEYBOARD, |row| listed(view, row));
     });
-    for (heading, id, groups) in [
-        ("設定", "settings-help", &SETTINGS[..]),
-        ("History", "history-help", &HISTORY[..]),
-    ] {
-        ui.heading(heading);
+    for (heading, id, groups) in SECTIONS {
+        ui.heading(t(heading));
         egui::Grid::new(id).show(ui, |ui| key_groups(ui, groups, |_| true));
     }
     ui.separator();
-    ui.weak("Esc: 閉じる");
+    ui.weak(format!("Esc: {}", t("help_close")));
+}
+
+/// The sections after the keyboard's: the catalog key of the heading, the grid id and the rows.
+const SECTIONS: [(&str, &str, &[Group]); 4] = [
+    ("help_effects", "effects-help", &EFFECTS),
+    ("pane_settings", "settings-help", &SETTINGS),
+    ("pane_history", "history-help", &HISTORY),
+    (
+        "help_layout_history",
+        "layout-history-help",
+        &LAYOUT_HISTORY,
+    ),
+];
+
+/// The catalog key of every heading and row the help can draw, in either view.
+#[cfg(test)]
+pub(super) fn words() -> Vec<&'static str> {
+    let rows = (KEYBOARD.iter().chain(SECTIONS.iter().flat_map(|s| s.2)))
+        .flat_map(|(_, rows)| rows.iter().map(|(_, word)| *word));
+    let mut words: Vec<_> = rows.chain(SECTIONS.map(|s| s.0)).collect();
+    words.sort();
+    words.dedup();
+    words
 }
 
 /// Blinks the window frame in two Monokai colors until `FLASH` has passed.
@@ -212,7 +290,7 @@ pub(super) fn show(ctx: &egui::Context, s: &mut Session) {
         .builder
         .get_or_insert_with(|| {
             let builder = egui::ViewportBuilder::default()
-                .with_title(TITLE)
+                .with_title(title())
                 .with_active(false)
                 .with_inner_size(SIZE)
                 .with_min_inner_size([240.0, 160.0]);
@@ -242,9 +320,7 @@ pub(super) fn show(ctx: &egui::Context, s: &mut Session) {
                 help.place = Some([outer.min.x, outer.min.y, inner.width(), inner.height()]);
             }
         });
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::both().show(ui, |ui| body(ui, view));
-        });
+        scrolled(ui, view);
         flash(help, &ctx);
     });
 }
@@ -262,12 +338,22 @@ mod tests {
     }
 
     #[test]
-    fn every_view_only_key_is_a_keyboard_row() {
-        let keys: Vec<&str> = (super::KEYBOARD.iter())
+    fn the_keys_of_the_layout_history_window_are_listed() {
+        let keys: Vec<&str> = (super::LAYOUT_HISTORY.iter())
             .flat_map(|(_, rows)| rows.iter().map(|(key, _)| *key))
             .collect();
-        for key in super::FULL_ONLY.iter().chain(&super::SIMPLE_ONLY) {
-            assert!(keys.contains(key), "{key} in {keys:?}");
+        for key in ["↑ ↓", "Enter", "F2", "Esc"] {
+            assert!(keys.contains(&key), "{key} in {keys:?}");
+        }
+    }
+
+    #[test]
+    fn every_view_only_row_is_a_keyboard_row() {
+        let rows: Vec<&super::Row> = (super::KEYBOARD.iter())
+            .flat_map(|(_, rows)| rows.iter())
+            .collect();
+        for row in super::FULL_ONLY.iter().chain(&super::SIMPLE_ONLY) {
+            assert!(rows.contains(&row), "{row:?} in {rows:?}");
         }
     }
 
@@ -275,16 +361,20 @@ mod tests {
     fn f3_names_the_macro_sweep_and_no_row_a_step_sequencer() {
         let groups = super::KEYBOARD
             .iter()
+            .chain(&super::EFFECTS)
             .chain(&super::SETTINGS)
-            .chain(&super::HISTORY);
+            .chain(&super::HISTORY)
+            .chain(&super::LAYOUT_HISTORY);
         for (key, word) in groups.flat_map(|(_, rows)| rows.iter()) {
             assert!(
-                !key.contains("F3") || *word == "Macro sweep",
+                !key.contains("F3") || *word == "help_macro_sweep",
                 "{key} {word}"
             );
-            let word = word.to_lowercase();
-            for gone in ["step", "sequencer", "grid", "drum", "ステップ"] {
-                assert!(!word.contains(gone), "{key} {word}");
+            for language in ["ja", "en"] {
+                let word = crate::i18n::text_in(language, word).to_lowercase();
+                for gone in ["step", "sequencer", "grid", "drum", "ステップ"] {
+                    assert!(!word.contains(gone), "{key} {word}");
+                }
             }
         }
     }

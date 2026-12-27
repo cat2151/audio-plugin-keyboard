@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     chain_settings::Settings as Patch,
     engine::keys::{Keys, cc},
+    i18n::t,
     keyboard::{
         macros::{MACROS, Row, Target, rows},
         view::View,
@@ -38,6 +39,13 @@ fn drawn_rows(ctx: &egui::Context, s: &mut Session) -> Vec<String> {
         .map(|(t, _)| t)
         .filter(|t| t.starts_with("Cutoff") || t.starts_with("Macro 3"))
         .collect()
+}
+
+/// The Simple view with auto sweep off: the rows stay where the patch left them.
+fn open_manual() -> (egui::Context, Session) {
+    let (ctx, mut s) = open_simple();
+    s.macro_auto = false;
+    (ctx, s)
 }
 
 fn row_rect(ctx: &egui::Context, number: usize) -> egui::Rect {
@@ -104,7 +112,7 @@ fn surge_rows_list_the_routed_macros_by_name() {
             },
         ]
     );
-    let (ctx, mut s) = open_simple();
+    let (ctx, mut s) = open_manual();
     // A container without an instrument plays Init Saw, which has no rows.
     assert!(drawn_rows(&ctx, &mut s).is_empty());
     s.set_patch(0, surge());
@@ -124,7 +132,7 @@ fn surge_rows_list_the_routed_macros_by_name() {
 
 #[test]
 fn a_clicked_row_sweeps_its_cc_alone() {
-    let (ctx, mut s) = open_simple();
+    let (ctx, mut s) = open_manual();
     s.set_patch(0, surge());
     run(&ctx, &mut s, vec![], true);
     assert!(
@@ -137,41 +145,71 @@ fn a_clicked_row_sweeps_its_cc_alone() {
     assert!(swept.len() >= 3, "{swept:?}");
     assert!(values(&words, 43).is_empty(), "{words:x?}");
     assert!(s.ticking(), "the value moves on the window");
-    // A second into the sweep, 127 * 1000 / 2900 = 43.8.
-    s.macro_sweeps[0] = Some(Instant::now() - Duration::from_millis(1000));
+    // A second into the sweep, 127 * 1000 / 2900 = 43.8, and further by what the click takes.
+    let started = Instant::now() - Duration::from_millis(1000);
+    s.macro_sweeps[0] = Some(started);
     click_row(&ctx, &mut s, 1);
+    let latest = started.elapsed().as_millis() * 127 / 2900;
     assert!(sent(&s, &six_seconds()).is_empty());
     assert!(!s.ticking());
     // The row shows where the sweep left the instrument, not the patch's 64.
     let shown = drawn_rows(&ctx, &mut s);
-    assert!(
-        ["Cutoff  43", "Cutoff  44"].contains(&shown[0].as_str()),
-        "{shown:?}"
-    );
+    let value: u128 = shown[0]["Cutoff".len()..].trim().parse().unwrap();
+    assert!((43..=latest).contains(&value), "{shown:?}, {latest}");
     // A new patch shows its own value again.
     s.set_patch(0, surge());
     assert_eq!(drawn_rows(&ctx, &mut s)[0], "Cutoff  64");
 }
 
 #[test]
-fn a_new_patch_stops_the_sweeps() {
+fn a_new_patch_sweeps_every_row_from_its_start() {
+    let (ctx, mut s) = open_simple();
+    assert!(s.macro_auto, "auto sweep is on at startup");
+    s.set_patch(0, surge());
+    run(&ctx, &mut s, vec![], true);
+    let words = sent(&s, &six_seconds());
+    for controller in [41, 43] {
+        let swept = values(&words, controller);
+        assert!(swept.len() >= 3, "CC{controller} {swept:?}");
+    }
+    assert!(s.macro_sweeps[1].is_none(), "Macro 2 has no row");
+    // A row clicked off stops alone; auto sweep stays on.
+    click_row(&ctx, &mut s, 1);
+    assert!(s.macro_sweeps[0].is_none() && s.macro_sweeps[2].is_some());
+    // As a random or browsed patch arrives: its rows sweep from the start again.
+    let before = s.macro_sweeps[2].unwrap();
+    s.set_patch(0, surge());
+    assert_eq!(s.macro_sweeps, [None; MACROS]);
+    run(&ctx, &mut s, vec![], true);
+    assert_eq!(s.macro_sweeps.iter().flatten().count(), 2);
+    assert!(s.macro_sweeps[2].unwrap() > before);
+    // The ☰ menu's Full view stops them, and the Simple view sweeps them again.
+    click_text(&ctx, &mut s, "☰", egui::PointerButton::Primary);
+    click_text(&ctx, &mut s, t(FULL), egui::PointerButton::Primary);
+    assert_eq!(s.view, View::Full);
+    assert_eq!(s.macro_sweeps, [None; MACROS]);
+    click_text(&ctx, &mut s, "☰", egui::PointerButton::Primary);
+    click_text(&ctx, &mut s, t(FULL), egui::PointerButton::Primary);
+    assert_eq!(s.view, View::Simple);
+    assert_eq!(s.macros().1.iter().flatten().count(), 2);
+}
+
+#[test]
+fn with_auto_sweep_off_a_new_patch_leaves_its_rows_stopped() {
     let (ctx, mut s) = open_simple();
     s.set_patch(0, surge());
     run(&ctx, &mut s, vec![], true);
-    click_row(&ctx, &mut s, 1);
-    click_row(&ctx, &mut s, 3);
-    assert_eq!(s.macro_sweeps.iter().flatten().count(), 2);
-    // As a random or browsed patch arrives.
+    click_text(&ctx, &mut s, "auto sweep", egui::PointerButton::Primary);
+    assert!(!s.macro_auto);
+    assert_eq!(s.macro_sweeps, [None; MACROS]);
     s.set_patch(0, surge());
-    assert_eq!(s.macro_sweeps, [None; MACROS]);
     run(&ctx, &mut s, vec![], true);
-    click_row(&ctx, &mut s, 3);
-    assert_eq!(s.macro_sweeps.iter().flatten().count(), 1);
-    // The ☰ menu's Full view.
-    click_text(&ctx, &mut s, "☰", egui::PointerButton::Primary);
-    click_text(&ctx, &mut s, FULL, egui::PointerButton::Primary);
-    assert_eq!(s.view, View::Full);
     assert_eq!(s.macro_sweeps, [None; MACROS]);
+    assert!(sent(&s, &six_seconds()).is_empty());
+    // The button turns it on again and every row sweeps.
+    click_text(&ctx, &mut s, "auto sweep", egui::PointerButton::Primary);
+    assert!(s.macro_auto);
+    assert_eq!(s.macro_sweeps.iter().flatten().count(), 2);
 }
 
 /// A CLAP patch of `id` saving `state`.
@@ -254,7 +292,7 @@ fn parameter_instruments_list_their_movable_macros() {
     // Macro 1 follows CC1 already; a second writer would fight it.
     assert_eq!(summary(&floe()), [(3, "Air".into(), p(Floe))]);
     // The rows are drawn and a click sweeps the parameter, not a CC.
-    let (ctx, mut s) = open_simple();
+    let (ctx, mut s) = open_manual();
     s.set_patch(0, vaporizer2());
     run(&ctx, &mut s, vec![], true);
     click_row(&ctx, &mut s, 4);
@@ -272,31 +310,31 @@ fn f3(ctx: &egui::Context, s: &mut Session) {
 }
 
 #[test]
-fn f3_sweeps_every_row_then_stops_them() {
-    let (ctx, mut s) = open_simple();
-    // Init Saw has no rows.
+fn f3_turns_auto_sweep_on_with_every_row_then_off_with_every_row_stopped() {
+    let (ctx, mut s) = open_manual();
+    // Init Saw has no rows: F3 changes nothing.
     f3(&ctx, &mut s);
+    assert!(!s.macro_auto);
     assert_eq!(s.macro_sweeps, [None; MACROS]);
     // The rows are read by F3 itself, before they are drawn.
     s.set_patch(0, surge());
     f3(&ctx, &mut s);
+    assert!(s.macro_auto);
     let words = sent(&s, &six_seconds());
     for controller in [41, 43] {
         let swept = values(&words, controller);
         assert!(swept.len() >= 3, "CC{controller} {swept:?}");
     }
     assert!(s.macro_sweeps[1].is_none(), "Macro 2 has no row");
-    // One row stopped: F3 sweeps every row again, and the other keeps its course.
-    let third = s.macro_sweeps[2];
+    // A row clicked off still stops with F3, which turns auto sweep off.
     click_row(&ctx, &mut s, 1);
-    assert!(s.macro_sweeps[0].is_none());
     f3(&ctx, &mut s);
-    assert!(s.macro_sweeps[0].is_some());
-    assert_eq!(s.macro_sweeps[2], third);
-    // Every row sweeps: F3 stops them all.
-    f3(&ctx, &mut s);
+    assert!(!s.macro_auto);
     assert_eq!(s.macro_sweeps, [None; MACROS]);
     assert!(sent(&s, &six_seconds()).is_empty());
+    // On again: the stopped row sweeps too.
+    f3(&ctx, &mut s);
+    assert_eq!(s.macro_sweeps.iter().flatten().count(), 2);
 }
 
 /// F3 on `patch`, an Altitude one named `Phaser` and `HP`, sweeps both parameters.
@@ -306,7 +344,7 @@ fn f3_sweeps_both_altitude_macros(patch: Patch) {
         summary(&patch),
         [(1, "Phaser".into(), target), (2, "HP".into(), target)]
     );
-    let (ctx, mut s) = open_simple();
+    let (ctx, mut s) = open_manual();
     s.set_patch(0, patch);
     f3(&ctx, &mut s);
     let (_, sweeps) = s.macros();
@@ -345,6 +383,7 @@ fn f3_does_nothing_in_the_full_view() {
     s.set_patch(0, surge());
     run(&ctx, &mut s, vec![], true);
     f3(&ctx, &mut s);
+    assert!(s.macro_auto);
     assert_eq!(s.macro_sweeps, [None; MACROS]);
     assert_eq!(s.macros().1, [None; MACROS]);
     assert!(!s.handled, "F3 is left unhandled");
@@ -353,7 +392,7 @@ fn f3_does_nothing_in_the_full_view() {
 #[test]
 fn the_palette_lists_the_macro_sweep_only_for_shown_rows() {
     use super::palette::{choose, lists};
-    let (ctx, mut s) = open_simple();
+    let (ctx, mut s) = open_manual();
     assert!(!lists(&ctx, &s, "Macro sweep"), "Init Saw has no rows");
     s.set_patch(0, surge());
     run(&ctx, &mut s, vec![], true);
@@ -367,6 +406,6 @@ fn the_palette_lists_the_macro_sweep_only_for_shown_rows() {
     run(&ctx, &mut s, vec![], true);
     assert_eq!(s.macro_sweeps, [None; MACROS]);
     click_text(&ctx, &mut s, "☰", egui::PointerButton::Primary);
-    click_text(&ctx, &mut s, FULL, egui::PointerButton::Primary);
+    click_text(&ctx, &mut s, t(FULL), egui::PointerButton::Primary);
     assert!(!lists(&ctx, &s, "Macro sweep"), "the Full view has no rows");
 }

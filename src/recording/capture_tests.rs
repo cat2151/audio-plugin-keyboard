@@ -71,6 +71,12 @@ fn silence_ends_the_phrase_without_another_key() {
 }
 
 #[test]
+fn a_key_earlier_than_the_one_before_counts_as_played_with_it() {
+    let p = phrases(&[(1000, 60, true), (990, 60, false), (980, 62, true)], &[]);
+    assert_eq!(p[0].notes, vec![n(0, 0, 60), n(0, 0, 62)]);
+}
+
+#[test]
 fn keys_left_sounding_end_at_the_last_key() {
     let p = phrases(
         &[

@@ -1,8 +1,11 @@
-//! The Simple view's Macro rows: the Macros the patch routes, each swept on its own period by a
-//! click and left at the patch's value while stopped.
+//! The Simple view's Macro rows: the Macros the patch routes, each swept on its own period, and
+//! left at the patch's value while stopped. With auto sweep on, every row sweeps once it is read.
 use super::Session;
 use crate::{
-    chain_settings::Settings as Patch, engine::keys::MacroSweeps, instrument_macros::Instrument,
+    chain_settings::Settings as Patch,
+    engine::keys::MacroSweeps,
+    i18n::{render, t},
+    instrument_macros::Instrument,
     surge_macros,
 };
 use eframe::egui;
@@ -63,7 +66,7 @@ pub fn rows(patch: &Patch) -> Vec<Row> {
             };
             Row {
                 number: m.number,
-                name: m.name.unwrap_or_else(|| format!("Macro {}", m.number)),
+                name: m.name.unwrap_or_else(|| numbered(m.number)),
                 position: m.position,
                 target,
             }
@@ -136,7 +139,13 @@ impl Session {
 /// The palette candidate of F3; it has no keys and runs by its id.
 pub(super) const SWEEP: &str = "macro-sweep";
 
-/// Reads the selected container's rows when the Simple view has not yet.
+/// `Macro 3` for Macro 3.
+fn numbered(number: usize) -> String {
+    render("macro_number", &[("number", number.to_string())])
+}
+
+/// Reads the selected container's rows when the Simple view has not yet; with auto sweep on,
+/// they sweep from now.
 fn load(s: &mut Session) {
     if s.macro_rows.is_none() && !s.full() {
         let sound = s.sound();
@@ -145,25 +154,42 @@ fn load(s: &mut Session) {
         } else {
             rows(&sound.patch)
         });
+        if s.macro_auto {
+            sweep_all(s, Instant::now());
+        }
     }
 }
 
-/// F3: every shown row sweeps, or stops when every one sweeps already; a row that sweeps
-/// keeps its course. `false` when no row is shown, as in the Full view.
-pub(super) fn toggle_all(s: &mut Session) -> bool {
-    load(s);
+/// Every shown row sweeps; a row that sweeps keeps its course.
+fn sweep_all(s: &mut Session, now: Instant) {
     let numbers: Vec<usize> = shown(s).iter().map(|row| row.number).collect();
-    if numbers.is_empty() {
+    for n in numbers {
+        s.macro_sweeps[n - 1].get_or_insert(now);
+    }
+}
+
+/// Back in the Simple view, the rows sweep again with auto sweep on.
+pub(super) fn resume(s: &mut Session) {
+    load(s);
+    if s.macro_auto {
+        sweep_all(s, Instant::now());
+    }
+}
+
+/// F3 and the auto sweep button: auto sweep turns on and every shown row sweeps, or turns off
+/// and every row stops. `false` when no row is shown, as in the Full view.
+pub(super) fn toggle_auto(s: &mut Session) -> bool {
+    load(s);
+    if shown(s).is_empty() {
         return false;
     }
+    s.macro_auto = !s.macro_auto;
     let now = Instant::now();
-    if numbers.iter().all(|&n| s.macro_sweeps[n - 1].is_some()) {
-        for n in numbers {
-            halt(s, n, now);
-        }
+    if s.macro_auto {
+        sweep_all(s, now);
     } else {
-        for n in numbers {
-            s.macro_sweeps[n - 1].get_or_insert(now);
+        for n in 1..=MACROS {
+            halt(s, n, now);
         }
     }
     true
@@ -171,11 +197,11 @@ pub(super) fn toggle_all(s: &mut Session) -> bool {
 
 /// Runs the palette candidate `id` when it is F3's; `false` otherwise.
 pub(super) fn run(s: &mut Session, id: &str) -> bool {
-    id == SWEEP && toggle_all(s)
+    id == SWEEP && toggle_auto(s)
 }
 
-/// Each row's name and value; a click sweeps that Macro or stops it, and a sweeping one is
-/// selected.
+/// The auto sweep button, then each row's name and value; a click sweeps that Macro or stops
+/// it, and a sweeping one is selected.
 pub(super) fn show(ui: &mut egui::Ui, s: &mut Session) {
     load(s);
     if shown(s).is_empty() {
@@ -183,7 +209,13 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut Session) {
     }
     let now = Instant::now();
     let mut clicked = None;
+    let mut auto = false;
     ui.horizontal_wrapped(|ui| {
+        let note = t("macro_auto_note");
+        auto = ui
+            .add(egui::Button::new(t("macro_auto_sweep")).selected(s.macro_auto))
+            .on_hover_ui(|ui| super::panel::noted_hint(ui, t("macro_sweep"), "F3", note))
+            .clicked();
         for row in shown(s) {
             let (sweep, held) = (s.macro_sweeps[row.number - 1], s.macro_held[row.number - 1]);
             let value = match (sweep, held, row.position) {
@@ -194,8 +226,8 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut Session) {
             };
             let text = egui::RichText::new(format!("{} {value:>3}", row.name)).monospace();
             let tip = match row.target {
-                Target::Cc(cc) => format!("Macro {}  CC{cc}", row.number),
-                Target::Parameter(_) => format!("Macro {}", row.number),
+                Target::Cc(cc) => format!("{}  CC{cc}", numbered(row.number)),
+                Target::Parameter(_) => numbered(row.number),
             };
             let response = ui
                 .add(egui::Button::new(text).selected(sweep.is_some()))
@@ -209,6 +241,9 @@ pub(super) fn show(ui: &mut egui::Ui, s: &mut Session) {
             }
         }
     });
+    if auto {
+        toggle_auto(s);
+    }
     if let Some(number) = clicked {
         if s.macro_sweeps[number - 1].is_some() {
             halt(s, number, now);

@@ -17,14 +17,27 @@ pub fn render(chain: &Chain) -> Vec<[f32; 2]> {
 
 /// `render`, with `before` sent ahead of the note in its block.
 pub fn render_after(chain: &Chain, before: &[u32]) -> Vec<[f32; 2]> {
+    let mut first = before.to_vec();
+    first.push(word(60, 100));
+    render_words(chain, &first, 1)
+}
+
+/// `render` with the note released at its end, followed by `seconds` of what rings on.
+pub fn render_ringing(chain: &Chain, seconds: u32) -> Vec<[f32; 2]> {
+    let mut frames = render(chain);
+    frames.extend(render_words(chain, &[word(60, 0)], seconds));
+    frames
+}
+
+/// `first` sent in the first block, stereo, for `seconds`.
+fn render_words(chain: &Chain, first: &[u32], seconds: u32) -> Vec<[f32; 2]> {
+    let length = (RATE * seconds) as usize;
     // SAFETY: only this thread renders, and the chain outlives the reference.
     let mut processor = unsafe { chain.audio_ref() };
     let mut block = vec![0.0f32; BLOCK * 2];
-    let mut frames = Vec::with_capacity(RATE as usize);
-    let mut first = before.to_vec();
-    first.push(word(60, 100));
-    while frames.len() < RATE as usize {
-        let words: &[u32] = if frames.is_empty() { &first } else { &[] };
+    let mut frames = Vec::with_capacity(length);
+    while frames.len() < length {
+        let words: &[u32] = if frames.is_empty() { first } else { &[] };
         assert!(processor.process(words, &mut block, 2));
         frames.extend(block.chunks(2).map(|frame| [frame[0], frame[1]]));
     }

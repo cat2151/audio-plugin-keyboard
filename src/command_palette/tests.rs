@@ -12,7 +12,7 @@ pub(super) fn key(key: Key, modifiers: Modifiers) -> Event {
 
 pub(super) fn commands() -> Vec<Command> {
     vec![
-        Command::new(
+        Command::literal(
             "random-patch",
             "Random patch",
             "ランダムに音色を選択",
@@ -21,7 +21,7 @@ pub(super) fn commands() -> Vec<Command> {
             &[(Key::R, Modifiers::NONE)],
             true,
         ),
-        Command::new(
+        Command::literal(
             "next-velocity",
             "Next velocity",
             "次のベロシティへ",
@@ -30,7 +30,7 @@ pub(super) fn commands() -> Vec<Command> {
             &[(Key::V, Modifiers::NONE)],
             true,
         ),
-        Command::new(
+        Command::literal(
             "disabled-action",
             "Disabled action",
             "無効な操作",
@@ -235,7 +235,7 @@ fn dispatch_revalidates_current_command_availability() {
         &ctx,
         State {
             pending: Some("Disabled action"),
-            pending_screen: "Keyboard",
+            pending_screen: super::KEYBOARD,
             ..Default::default()
         },
     );
@@ -302,7 +302,7 @@ fn pointer_and_scroll_are_suspended_while_palette_owns_input() {
 fn modified_keys_are_injected_with_their_modifiers() {
     let ctx = egui::Context::default();
     let commands = || {
-        vec![Command::new(
+        vec![Command::literal(
             "next-velocity",
             "Next velocity",
             "次のベロシティへ",

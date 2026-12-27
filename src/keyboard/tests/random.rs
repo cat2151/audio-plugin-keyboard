@@ -26,7 +26,7 @@ fn f2_and_rnd_ask_for_a_random_patch_of_the_selected_container() {
     // `Rnd` sits right of the container menu, with its key in the tooltip.
     let output = run(&ctx, &mut s, vec![], true);
     let shown = texts(&output);
-    let (_, rnd) = shown.iter().find(|(t, _)| t == "Rnd").expect("Rnd");
+    let (_, rnd) = shown.iter().find(|(t, _)| t == "Rnd: all").expect("Rnd");
     let (_, container) = shown.iter().find(|(t, _)| t == "Init Saw").unwrap();
     assert!(rnd.left() > container.right());
     let at = rnd.center();
@@ -48,7 +48,10 @@ fn a_drum_container_refuses_random_and_browsed_patches() {
         run(&ctx, &mut s, tap(k, modifiers).to_vec(), true);
         assert_eq!(s.take_random(), None);
         assert_eq!(s.take_browse(), None);
-        assert_eq!(s.error.as_deref(), Some(super::super::DRUM_PATCHES));
+        assert_eq!(
+            s.error.as_deref(),
+            Some(crate::i18n::t(super::super::DRUM_PATCHES))
+        );
     }
     // A selection that was asked for before cannot land on it either.
     let slot = crate::chain_settings::PluginState {
@@ -65,7 +68,10 @@ fn a_drum_container_refuses_random_and_browsed_patches() {
         bypass: false,
     };
     let refused = s.chosen(Open::Patch { track: 1 }, slot);
-    assert_eq!(refused.unwrap_err(), super::super::DRUM_PATCHES);
+    assert_eq!(
+        refused.unwrap_err(),
+        crate::i18n::t(super::super::DRUM_PATCHES)
+    );
     // Space in the Simple view is refused as F2 is.
     s.view = View::Simple;
     s.error = None;
@@ -76,7 +82,10 @@ fn a_drum_container_refuses_random_and_browsed_patches() {
         true,
     );
     assert_eq!(s.take_random(), None);
-    assert_eq!(s.error.as_deref(), Some(super::super::DRUM_PATCHES));
+    assert_eq!(
+        s.error.as_deref(),
+        Some(crate::i18n::t(super::super::DRUM_PATCHES))
+    );
 }
 
 #[test]
@@ -279,4 +288,103 @@ fn tab_still_moves_the_focus_in_the_dialog_and_leaves_the_palettes_search_focuse
     run(&ctx, &mut s, vec![egui::Event::Text("rand".into())], true);
     assert_eq!(focused(&ctx), search);
     assert_eq!(crate::command_palette::query(&ctx), "rand");
+}
+
+#[test]
+fn modes_that_play_chords_choose_from_the_chord_role_and_rnd_says_so() {
+    use crate::catalog::Choice;
+    for view in [View::Simple, View::Full] {
+        let (ctx, mut s) = open();
+        s.view = view;
+        for _ in 0..Mode::ALL.len() {
+            let mode = s.settings().mode;
+            let (choice, label) = match mode {
+                Mode::Note | Mode::Letters => (Choice::All, "Rnd: all"),
+                _ => (Choice::Chord, "Rnd: chord"),
+            };
+            assert_eq!(s.random_choice(), choice, "{mode:?}");
+            let shown = texts(&run(&ctx, &mut s, vec![], true));
+            assert!(shown.iter().any(|(t, _)| t == label), "{mode:?}: {shown:?}");
+            run(&ctx, &mut s, tap(Key::Tab, Modifiers::NONE).to_vec(), true);
+        }
+    }
+}
+
+#[test]
+fn what_a_random_patch_waits_for_is_shown_over_the_pads_which_still_play() {
+    for view in [View::Simple, View::Full] {
+        let (ctx, mut s) = open();
+        s.view = view;
+        let text = "Surge XT を起動しています…";
+        s.wait_for(Some(text.into()));
+        let shown = texts(&run(&ctx, &mut s, vec![press(Key::Z)], true));
+        let (_, at) = shown.iter().find(|(t, _)| t == text).expect("the overlay");
+        let pads = s.pads.iter().map(|(_, r)| *r);
+        assert!(
+            pads.fold(egui::Rect::NOTHING, egui::Rect::union)
+                .contains_rect(*at)
+        );
+        assert_eq!(words(&mut s), [word(60, 80)]);
+        s.wait_for(None);
+        let shown = texts(&run(&ctx, &mut s, vec![], true));
+        assert!(shown.iter().all(|(t, _)| t != text));
+    }
+}
+
+#[test]
+fn the_hands_rest_once_the_phrase_they_played_has_ended() {
+    let (ctx, mut s) = open_simple();
+    assert!(s.resting());
+    run(&ctx, &mut s, vec![press(Key::Z)], true);
+    assert!(!s.resting(), "a key is held");
+    run(&ctx, &mut s, vec![release(Key::Z)], true);
+    assert!(!s.resting(), "the phrase may go on");
+}
+
+/// The app's Space in Seventh but for opening the instrument each patch plays.
+#[test]
+#[ignore = "requires cmrt's patch catalog, its Surge XT voicing table and the instruments"]
+fn space_in_seventh_never_chooses_a_patch_known_to_play_one_note() {
+    use crate::catalog::{Choice, choose, native_tests::loaded};
+    use rand::{SeedableRng, rngs::StdRng};
+    use std::collections::BTreeSet;
+    let (catalog, _) = cmrt_tui_core::patch_catalog_cache::load()
+        .unwrap()
+        .into_parts();
+    let mono: BTreeSet<_> = catalog
+        .known_mono()
+        .keys()
+        .map(|&index| catalog.audio_patches()[index].reference.display.as_str())
+        .collect();
+    let candidates = loaded().candidates;
+    let installed = candidates
+        .iter()
+        .filter(|c| mono.contains(c.display.as_str()));
+    println!("{} installed patches play one note", installed.count());
+
+    let (ctx, mut s) = open_simple();
+    while s.settings().mode != Mode::Seventh {
+        run(&ctx, &mut s, tap(Key::Tab, Modifiers::NONE).to_vec(), true);
+    }
+    let mut rng = StdRng::seed_from_u64(6);
+    let mut playing: Option<String> = None;
+    let (mut hits, mut distinct) = (vec![], BTreeSet::new());
+    for _ in 0..1000 {
+        run(
+            &ctx,
+            &mut s,
+            tap(Key::Space, Modifiers::NONE).to_vec(),
+            true,
+        );
+        assert_eq!(s.take_random(), Some(0));
+        assert_eq!(s.random_choice(), Choice::Chord);
+        let chosen = choose(&candidates, s.random_choice(), playing.as_deref(), &mut rng).unwrap();
+        if mono.contains(chosen.display.as_str()) {
+            hits.push(chosen.display.clone());
+        }
+        distinct.insert(chosen.display.clone());
+        playing = Some(chosen.display.clone());
+    }
+    println!("{} distinct patches in 1000 presses", distinct.len());
+    assert!(hits.is_empty(), "{} hits: {hits:?}", hits.len());
 }

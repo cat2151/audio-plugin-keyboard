@@ -335,7 +335,7 @@ pub(super) fn adopt(s: &mut Session, events: Vec<crate::smf::model::Event>) {
     let length = measure(s);
     let notes = recording::looped(DIVISION, tempo, &events);
     if !notes.iter().any(|n| n.2 > 0) {
-        s.error = Some(recording::IS_EMPTY.into());
+        s.error = Some(crate::i18n::t(recording::IS_EMPTY).into());
         return;
     }
     silence(s, i);

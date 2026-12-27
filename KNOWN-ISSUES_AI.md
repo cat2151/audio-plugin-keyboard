@@ -6,13 +6,27 @@
 - 大きな音色で一日にたくさん弾いた後、フレーズの切れ目（2秒の無音の後）で鍵の反応が一瞬遅れることがある（履歴に1件足すたびに、その日のファイル全体を UI thread で書き直している。音色の state が大きいとファイルも大きくなる）
 - 何ヶ月分も弾いた後、Ctrl+J で History pane を開くたびにアプリが一瞬止まる。History pane を開いたまま終了すると、次の起動で最初に弾いた鍵の音が遅れることがある（pane が現れた frame で全部の日付ファイルを UI thread で読む。音色の state が大きいとファイルも大きい）
 - History pane で昔の件を試聴すると、弾いたときの音色でなく、同じ名前の container の今の音色で鳴る
-- 起動してすぐ F2 を押すと、音色が変わるまで5秒ほどかかる（音色の catalog を読み終えるのを待つ）
+- 起動してすぐ F2 や Space で Rnd すると、音色が変わるまで5秒ほどかかる（音色の catalog を読み終えるのを待つ。待つ間は pad の上に表示が出る）
+- 起動後しばらくの間、弾き始めの1音が最大で1秒弱遅れることがある（手が休んでいる間に、Rnd 用の音源を1つずつ UI thread で開いている。全部で3〜5秒分）
+- Rnd で sforzando の大きい音色が当たると、初めて読むときに20秒ほど待つことがあり、その間は Space を押し直しても別の音色に変わらない（sample をディスクから読んでいる。直し方は repl-plugin-player の ADR 0080 と `src/patch_state/samples.rs`）
+- effect を付けた container の Rnd は、音源が変わるたびに最大2秒ほど待つ（予備の chain は effect 無しのものしか無い）
+- 和音の Mode の Rnd で、和音を押して1音しか鳴らない音色がごくまれに当たることがある（Surge XT の `ironcross32/fx/low horn` と、自分で足した Sforzando・Floe の単音の音色。どれも単音かどうかの判定が無いので chord role に残している）
 - 起動直後の数秒は、Drum の container が Kick などの音でなく Init Saw の音で鳴る
 - Drum の container では F2・Ctrl+T・Ctrl+X で音色も effect も変えられない（cat-smf-editor では Ctrl+T で Kick の行の音色が変わる）
 - 履歴の件を Loop にしたり試聴したりすると、Modulation（CC1）が直前に鳴らした値のまま残り、弾いたときと音色の揺れ方が違うことがある（元の、container の頭に CC1 0 を置く処理を写していない）
 - 新しい container の dialog で Drum Kit を選んでから container が増えるまで数秒〜十数秒かかり、その間は画面に何も出ない（cat-plugin-player に既定の kit とその state を作らせて待っている）
+- 音源や effect の画像を click した後（上の pane に focus がある間）、コマンドパレットで `effect` と打つと、effect と関係ない候補も全部出て、先頭が Help になる（検索が pane の名前「Instrument & effects」にも掛かる。`bypass effect` のように続けて打てば絞れる）
 - 設定の Note base で Ctrl+Shift+N を押すと、音域が下がらず新しい container の dialog が開く（Settings の表示は `Ctrl+N / Ctrl+Shift+N`。cat-smf-editor の Virtual MIDI keyboard でも同じ）
 - Full で録音しながら Modulation の sweep が上がっている最中に Simple へ切り替えると、その時の揺れ（ビブラート）がかかったまま残る（Simple は CC1 を何も送らないので、直前に送った CC1 の値が音色に残る）
-- Six Sines の音色で Macro の行を初めて click すると、画面が3秒ほど固まり、その間その音が途切れる（Macro の parameter を使う準備を、最初に sweep を始めたときに UI thread で、音を止めて行う。Six Sines はこの準備が遅い）
-- Surge XT の Macro を MIDI learn で別の CC に割り当てていると、Simple 表示で F3 を押して Macro の数字が動いても音色が変わらない（patch に CC の割り当てが無いときは CC41〜48 で送っている）
+- Six Sines・Vaporizer2・Floe・Altitude の音色で、鍵を押したまま Space や F2 で音色を変えるか、Macro の行を初めて click するか F3 を押すと、押している音や repeat の音がごく短く（0.02秒ほど）途切れることがある（Macro の parameter を使う準備を、音色ごとに最初に sweep を始めたときに音を止めて行う。auto sweep が on だと音色を変えるたびに起きる）
+- Surge XT の Macro を MIDI learn で別の CC に割り当てていると、Simple 表示で Macro の数字が動いても音色が変わらない（patch に CC の割り当てが無いときは CC41〜48 で送っている）
 - repl-plugin-player で JC-303 を鳴らすと、再生中に弾いていない音が勝手に鳴り、弾いた音が鳴らないおそれがある（`seqSyncMode` を Internal へ直す処理が入っていない。症状が出るかは未確認。直し方は cat-plugin-player の ADR 0044 と `shared/playable_state.rs`）
+- ごくまれに、Space や F2 で Rnd しても音色が変わらず、pad の下に `Invalid plugin identity or state` と出る（Vaporizer2 の一部の音色の state が約17 MB で、cat-plugin-player の `shared/chain_settings.rs` の上限 16 MiB を超える。もう一度押せば別の音色になる）
+- Rnd で音色が変わった直後に弾いた1音目が、0.4秒ほど遅れて聞こえることがある（E2E で1回だけ 374 ms を測った。その時の音源の記録が無く、直後の4回は 5〜54 ms で再現せず、原因は未確認）
+- E2E を続けて走らせると、`e2e_keys`・`e2e_dock`・`e2e_palette` がたまに1回だけ落ち、走らせ直すと通ることがある（2026-12-10 に1回ずつ。2026-12-20 は20本とも落ちず、原因は未確認）
+- `e2e_history.py`・`e2e_arpeggio.py`・`e2e_keys.py --history` は、0時をまたいで走らせると落ちるおそれがある（「今日」の日付の履歴ファイルを最後に読む。またいで試してはいない）
+- `Ctrl+Shift+F6` で折りたたんだ pane を探す窓を Esc で閉じた直後に、strip をクリックしても pane が開かないことがある（headless のテストで1度だけ見た。実アプリでは試していない）
+- effect を外すと、画面とキーが1〜2秒固まる（release で 1.0〜2.0 秒を測った。chain を UI thread で開き直している。切る・戻すは 0.1 秒以内で、鳴っている音も途切れない）
+- ごくまれに「作業状態を保存できません」「履歴を保存できません」と出て、履歴の1件が残らない、または終了直前の変更が次の起動で戻っているおそれがある（書いた直後のファイルをウイルス検査などが掴むと、置き換えが 160〜330 ms 拒否される。layout の名前・ピンでは起きたが、こちらで起きたのは見ていない。`src/workspace.rs` の `replace` は演奏中も UI thread で呼ばれ、待ってやり直すと鍵の反応が止まるので直していない）
+- アルペジオの音を長くして（500 ms など）鳴らしながら Space や F2 で音色を替えると、替えた瞬間の1音が途切れ、次の音まで無音になる（鳴っている途中の音は、替えた後の音色で鳴らし直していない。125 ms なら最大で 0.1 秒ほど）
+- 鍵盤の dialog から Surge XT を入れた直後は、アプリを起動し直すまで、Surge XT の音源を開くたびの待ちが普段より長いおそれがある（未確認。起動を速くするための `SURGE_DATA_HOME` の準備は、起動時に Surge XT があるときにしか行えない。`../cat-plugin-player/shared/surge_data_home.rs`）

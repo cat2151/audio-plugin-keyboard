@@ -1,5 +1,6 @@
 //! Every key the virtual keyboard sounds, grouped into phrases.
 use super::{IS_EMPTY, TIME_OVERFLOW, control, note, timing};
+use crate::i18n;
 use crate::smf::model::Event;
 
 /// Milliseconds from the phrase start.
@@ -74,10 +75,12 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// `at` is session-relative milliseconds, never earlier than the previous key; a `velocity` of 0
-    /// releases the key.
+    /// `at` is session-relative milliseconds; a `velocity` of 0 releases the key. The arpeggio's
+    /// notes come with the audio thread's times, which may be ahead of a key pressed after them:
+    /// a key earlier than the previous one counts as played with it.
     pub fn key(&mut self, at: u64, pitch: u8, velocity: u8, container: Option<u64>, gap: u64) {
         let on = velocity > 0;
+        let at = self.open.as_ref().map_or(at, |o| at.max(o.last));
         if let Some(o) = &self.open
             && (o.phrase.container != container || (o.silent() && on && at - o.last >= gap))
         {
@@ -146,13 +149,13 @@ pub fn events(
 ) -> Result<(Vec<Event>, u64), String> {
     timing(division, tempo)?;
     if phrase.notes.is_empty() {
-        return Err(IS_EMPTY.into());
+        return Err(i18n::t(IS_EMPTY).into());
     }
     let per_quarter = u128::from(tempo);
     let division = u128::from(division);
     let tick = |ms: u64| {
         u64::try_from((u128::from(ms) * 1000 * division + per_quarter / 2) / per_quarter)
-            .map_err(|_| TIME_OVERFLOW.to_owned())
+            .map_err(|_| i18n::t(TIME_OVERFLOW).to_owned())
     };
     let mut released = [0u64; 128];
     let mut events = vec![];

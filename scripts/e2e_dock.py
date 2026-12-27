@@ -1,8 +1,10 @@
 """Drive the dock by keys and by `layout-auto.toml`, and watch the file and the OS windows.
 
 The exe runs with LOCALAPPDATA under target/e2e/dock (kept between runs, see e2e_launch.py);
-the layout file it writes there shows the child took the value.
-1. At start the only window is the keyboard window and the file's only view is `keyboard`.
+the layout file it writes there shows the child took the value. The keys go in once the app
+has settled (see e2e_keys.py).
+1. At start the only window is the keyboard window and the file has the
+   default layout: `chain` and `keyboard`.
 2. Ctrl+. puts `piano` in `[root]` within a second and the window grows taller; Ctrl+.
    takes it out again and the window is back to its height.
 3. Ctrl+. then F6 (the key focus to the piano) then Ctrl+F6 puts piano in `folded_tabs`.
@@ -20,7 +22,14 @@ import sys
 import time
 
 from e2e_companions import SCAN_F6, SCAN_PERIOD, VK_CONTROL
-from e2e_keys import KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, bring_to_front, key_input, send
+from e2e_keys import (
+    KEYEVENTF_KEYUP,
+    KEYEVENTF_SCANCODE,
+    bring_to_front,
+    key_input,
+    send,
+    wait_settled,
+)
 from e2e_launch import (
     EXE,
     EXIT_TIMEOUT,
@@ -30,10 +39,13 @@ from e2e_launch import (
     WM_CLOSE,
     client_size,
     find,
+    folded,
     forget_workspace,
+    is_default,
     layout_path,
     read_layout,
     root_views,
+    unreached,
     user32,
     wait_for,
     wait_window,
@@ -42,6 +54,7 @@ from e2e_launch import (
 )
 
 LOCAL = ROOT / "target" / "e2e" / "dock" / "local"
+PROBE = ROOT / "target" / "e2e" / "dock" / "probe.txt"
 WITHIN = 1.0
 PIANO = "Piano"
 FLOATING = '[root]\nview = "keyboard"\n\n[[window]]\nview = "piano"\n'
@@ -70,14 +83,11 @@ def in_root(view):
     return view in root_views(read_layout(LOCAL))
 
 
-def folded(view):
-    groups = (read_layout(LOCAL) or {}).get("folded_tabs", [])
-    return any(view in [t.get("view") for t in group] for group in groups)
-
-
 def start():
     """The process and its keyboard window, or (process, None)."""
-    process = subprocess.Popen([str(EXE)], env=dict(os.environ, LOCALAPPDATA=str(LOCAL)))
+    PROBE.unlink(missing_ok=True)
+    env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     return process, wait_window(process)
 
 
@@ -93,13 +103,13 @@ def close(process, hwnd):
 
 def first_run(pid, hwnd):
     """Steps 1 to 4; returns an error or None."""
-    if not wait_for(lambda: layout_path(LOCAL).is_file()):
-        return f"no {layout_path(LOCAL)} was written: LOCALAPPDATA did not reach the app"
-    time.sleep(0.6)
+    error = unreached(LOCAL) or wait_settled(PROBE)
+    if error:
+        return error
     # Untitled: winit's "Winit Thread Event Target" window.
     shown = [t for _, t in windows(pid) if t]
     layout = read_layout(LOCAL)
-    if shown != [TITLE] or root_views(layout) != ["keyboard"] or window_views(layout):
+    if shown != [TITLE] or not is_default(layout):
         return f"1: at start the windows are {shown}, the layout {layout}"
     print(f"1: windows {shown}, views {root_views(layout)}")
     if not bring_to_front(hwnd):
@@ -125,7 +135,7 @@ def first_run(pid, hwnd):
     tap(SCAN_F6)
     time.sleep(0.2)
     tap(SCAN_F6, ctrl=True)
-    took = timed(lambda: folded("piano"))
+    took = timed(lambda: folded(read_layout(LOCAL), "piano"))
     if took is None:
         return f"3: F6, Ctrl+F6 did not fold the piano: {read_layout(LOCAL)}"
     print(f"3: F6, Ctrl+F6 -> piano in folded_tabs after {took:.2f} s")

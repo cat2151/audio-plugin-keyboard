@@ -1,6 +1,6 @@
 //! Simple and Full: the keyboard pane with every control, or without recording, the phrase
 //! loop and the containers.
-use super::{Session, macros, phrase, play};
+use super::{Session, arpeggio, macros, phrase, play};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +16,8 @@ pub(super) const SIMPLE: &str = "simple-view";
 pub(super) const FULL: &str = "full-view";
 
 /// Shows `view`. Simple has no Stop and no phrase loop switch, so going there ends a take as
-/// Stop does and stops every Loop; Full has no Macro rows, so going there stops their sweeps.
+/// Stop does and stops every Loop, and the Macros sweep again with auto sweep on; Full has no
+/// Macro rows, no repeat and no arpeggio, so going there stops them.
 pub(super) fn set(s: &mut Session, view: View) {
     match view {
         View::Simple => {
@@ -25,9 +26,17 @@ pub(super) fn set(s: &mut Session, view: View) {
             }
             phrase::stop_all(s);
         }
-        View::Full => macros::stop(s),
+        View::Full => {
+            macros::stop(s);
+            super::repeat::off(s);
+        }
     }
     s.view = view;
+    arpeggio::follow(s);
+    s.effect_keys.leave();
+    if view == View::Simple {
+        macros::resume(s);
+    }
 }
 
 /// Runs the palette candidate `id` when it is one of the views; `false` otherwise.

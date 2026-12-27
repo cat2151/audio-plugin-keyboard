@@ -7,7 +7,7 @@ workspace.mid. `z` is pressed until the probe shows Note On 36 (the kit's bottom
 other than the first container's, with a peak > 0.01 (the kit's instrument sounds). Tab
 (Chromatic) and Up then make `z` Note On 48: the kit's notes an octave up. Ctrl+T shows the
 player's `Drum kits` window (a screenshot goes to target/e2e/keys/kit.png); the caller waits
-for the player to end with the keyboard.
+for the player to end with the keyboard. The player runs on its real data (see e2e_resident.py).
 The step is skipped when the sibling repo's release build of the player is missing.
 """
 

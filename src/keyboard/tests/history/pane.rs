@@ -112,3 +112,32 @@ fn space_in_simple_auditions_in_the_history_and_does_nothing_in_the_settings() {
     run(&ctx, &mut s, space(), true);
     assert_eq!(s.take_random(), None);
 }
+
+#[test]
+fn an_audition_stops_the_arpeggio_that_goes_on_without_its_keys() {
+    let dir = days("history-pane-arpeggio");
+    let (ctx, mut s) = open_simple();
+    s.keep_history_in(dir);
+    s.arpeggio.settings.hold = true;
+    run(&ctx, &mut s, tap(Key::A, Modifiers::CTRL).to_vec(), true);
+    run(&ctx, &mut s, tap(Key::Z, Modifiers::NONE).to_vec(), true);
+    run(&ctx, &mut s, tap(Key::J, Modifiers::CTRL).to_vec(), true);
+    run(&ctx, &mut s, vec![], true);
+    assert_eq!(s.dock.focused(), Some(Pane::History));
+    assert!(crate::keyboard::arpeggio::holds(&s));
+    s.take_sent();
+    let space = tap(Key::Space, Modifiers::NONE).to_vec();
+    run(&ctx, &mut s, space, true);
+    let sent = s.take_sent();
+    use crate::engine::arpeggio::Command::Stop;
+    assert!(
+        matches!(
+            sent[..],
+            [
+                (0, Sent::Arpeggio(Stop)),
+                (0, Sent::Audition(Command::Play { .. }))
+            ]
+        ),
+        "{sent:?}"
+    );
+}

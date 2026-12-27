@@ -5,7 +5,7 @@ use eframe::egui;
 
 /// A command chosen in a viewport's palette whose keys have not run yet.
 pub struct Pending {
-    label: &'static str,
+    key: &'static str,
     screen: &'static str,
     query: String,
     target: Option<String>,
@@ -14,7 +14,7 @@ pub struct Pending {
 impl Pending {
     /// `command` is the chosen one and can still run on what it was chosen for.
     pub fn runs(&self, command: &Command) -> bool {
-        command.label == self.label
+        command.key == self.key
             && command.screen == self.screen
             && command.enabled
             && command.target == self.target
@@ -34,9 +34,9 @@ pub fn take(ctx: &egui::Context) -> Option<Pending> {
     if state.handled == Some(frame_token(ctx)) {
         return None;
     }
-    let label = state.pending.take()?;
+    let key = state.pending.take()?;
     let pending = Pending {
-        label,
+        key,
         screen: state.pending_screen,
         query: state.pending_query.clone(),
         target: state.pending_target.take(),
@@ -48,7 +48,7 @@ pub fn take(ctx: &egui::Context) -> Option<Pending> {
 /// Hands `pending` to this viewport's palette, whose `begin` runs its keys or opens again.
 pub fn dispatch(ctx: &egui::Context, pending: Pending) {
     let mut state = state(ctx);
-    state.pending = Some(pending.label);
+    state.pending = Some(pending.key);
     state.pending_screen = pending.screen;
     state.pending_query = pending.query;
     state.pending_target = pending.target;

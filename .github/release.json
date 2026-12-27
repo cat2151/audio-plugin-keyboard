@@ -4,7 +4,7 @@
       "repository": "atsushieno/uapmd",
       "ref": "refs/heads/main",
       "path": "uapmd",
-      "verified_sha": "421d850a58356ca24a50588f7e870b13533704ab"
+      "verified_sha": "56037f6a55bfe25cd499bc1fc7a689055bd8f7f0"
     },
     {
       "repository": "cat2151/cat-plugin-player",
@@ -20,9 +20,14 @@
       "repository": "cat2151/clap-mml-render-tui",
       "ref": "refs/heads/main",
       "path": "clap-mml-render-tui"
+    },
+    {
+      "repository": "cat2151/repl-plugin-player",
+      "ref": "refs/heads/main",
+      "path": "repl-plugin-player"
     }
   ],
   "build_script": "scripts/release.ps1",
   "package_files": ["LICENSE", "target/licenses/LICENSE_migemo_dict", "target/licenses/LICENSE_Mozc", "target/licenses/LICENSE_UniDic", "target/licenses/LICENSE_rustmigemo"],
-  "notes_dependency_order": ["cat-plugin-player", "clap-mml-render-tui", "clap-mml-play-server", "uapmd"]
+  "notes_dependency_order": ["cat-plugin-player", "clap-mml-render-tui", "clap-mml-play-server", "repl-plugin-player", "uapmd"]
 }

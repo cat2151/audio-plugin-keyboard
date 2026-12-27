@@ -1,7 +1,7 @@
 //! The drum container's rows: a Surge XT patch for each of Kick, Snare, Hi-Hat and
 //! Percussion, classified by cmrt's four drum roles.
 use super::Candidate;
-use crate::{chain_settings::Settings, recording::drums::NAMES};
+use crate::{chain_settings::Settings, i18n, recording::drums::NAMES};
 use cmrt_patches::{
     DrumPatchRole, PatchRoleIndex, PatchRoleInput,
     pitch_tracking::{
@@ -9,7 +9,7 @@ use cmrt_patches::{
     },
 };
 
-const SURGE_ID: &str = "org.surge-synth-team.surge-xt";
+pub const SURGE_ID: &str = "org.surge-synth-team.surge-xt";
 
 /// Patch each row starts with; a row without one, or whose patch is missing, takes its first.
 const DEFAULTS: [Option<&str>; 4] = [
@@ -72,9 +72,9 @@ pub fn defaults<'a>(rows: &[(usize, &'a Candidate)]) -> Result<[&'a Candidate; 4
             .or(patches.first())
             .copied();
         if slot.is_none() {
-            return Err(format!(
-                "catalogにinstall済みの{} patchがありません",
-                NAMES[row]
+            return Err(i18n::render(
+                "error_drum_row_missing",
+                &[("row", NAMES[row].into())],
             ));
         }
     }

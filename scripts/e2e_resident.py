@@ -5,9 +5,11 @@ keyboard) and a window of it becomes visible; Down in the browser chooses anothe
 the keyboard plays and answers with `Applied(Ok)` (read from the player's resident log under the
 TEMP that e2e_keys.py gives the keyboard and so the player; skipped when the player's log says
 its patch catalog is unavailable); Esc on that window hides the browser and the keyboard window
-is the foreground window again. A screenshot of the player goes to
+is the foreground window again. A screenshot of the player after the choice goes to
 target/e2e/keys/player.png. After the keyboard has exited, `wait_gone` checks that the player
 ended with it (the closed pipes end it).
+The player finds its data through the known folder, not LOCALAPPDATA, so it runs on the author's
+own cat-plugin-player data and refreshes the downloaded files in its `patch-catalog` there.
 The step is skipped when the sibling repo's release build of the player is missing.
 """
 
@@ -120,10 +122,11 @@ def check(pid, keyboard, bring_to_front, send, key_input, scancode, keyup):
         return f"no window of the player showed within {SHOW:.0f} s", player
     hwnd, title = next(w for w in windows(player) if w[1])
     print(f"resident: '{title}' showed {time.monotonic() - started:.1f} s after Ctrl+T")
-    print(f"screenshot: {shoot(hwnd, 'player')}")
     if not bring_to_front(hwnd):
         return "the player window did not come to the front", player
     error = choose(send, key_input, scancode, keyup)
+    # After the choice: a window just shown is still blank.
+    print(f"screenshot: {shoot(hwnd, 'player')}")
     if error:
         return error, player
     send(key_input(scan=SCAN_ESCAPE, flags=scancode), key_input(scan=SCAN_ESCAPE, flags=scancode | keyup))

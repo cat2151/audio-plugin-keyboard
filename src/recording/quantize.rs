@@ -1,11 +1,12 @@
 //! Quantize of what the keys recorded: notes snap to the grid, other events keep their ticks.
 use super::{note, note_off, note_on};
+use crate::i18n;
 use crate::smf::model::Event;
 
 /// A sixteenth note in ticks.
 pub(super) fn sixteenth(division: u16) -> Result<u64, String> {
     if division & 0x8000 != 0 || division < 4 {
-        return Err("quantizeには4以上のticks per quarterが必要です".into());
+        return Err(i18n::t("error_quantize_division").into());
     }
     Ok(u64::from(division) / 4)
 }

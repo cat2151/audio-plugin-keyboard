@@ -1,7 +1,8 @@
 //! Keeps the layout equal to `layout-auto.toml`: written when it changed, at each poll and at
 //! exit, and an edit of the file applied at the next poll. While the file does not read,
 //! nothing is written, so its text stays until it is fixed.
-use super::{Layout, file};
+use super::{Layout, file, layout_history};
+use crate::i18n::{render, t};
 use crate::keyboard::{Session, history_window};
 use crate::workspace;
 use eframe::egui;
@@ -25,7 +26,7 @@ pub(in crate::keyboard) struct LayoutFile {
 }
 
 impl LayoutFile {
-    /// The file in `dir`, and the layout it holds: the keyboard alone when it is absent or
+    /// The file in `dir`, and the layout it holds: the default one when it is absent or
     /// does not read.
     pub(in crate::keyboard) fn open(dir: &Path) -> (Self, Layout) {
         let mut file = Self {
@@ -58,6 +59,54 @@ impl LayoutFile {
         }
     }
 
+    /// Where the layouts are kept to be chosen again.
+    pub(in crate::keyboard) fn history_dir(&self) -> PathBuf {
+        self.path.with_file_name(layout_history::DIRECTORY)
+    }
+
+    /// Keeps `layout` in the history before it is replaced; not while the file does not read.
+    pub(super) fn archive(&self, layout: &Layout) -> Result<(), String> {
+        self.check()?;
+        layout_history::save(&self.history_dir(), layout)
+    }
+
+    /// Writes `layout`, chosen in the list now, after keeping `original`, the one it
+    /// replaces; neither when the file was edited since it was last read or written.
+    pub(in crate::keyboard) fn confirm(
+        &mut self,
+        original: &Layout,
+        layout: &Layout,
+    ) -> Result<(), String> {
+        self.archive(original)?;
+        match std::fs::read_to_string(&self.path) {
+            Ok(current) if self.text.as_ref() != Some(&current) => {
+                return Err(t("layout_changed").into());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", self.path.display())),
+        }
+        self.save(layout);
+        self.check()
+    }
+
+    /// Keeps the layout in the history and writes it, at exit.
+    pub(in crate::keyboard) fn finish(&mut self, layout: &Layout) -> Result<(), String> {
+        if !self.error.is_empty() {
+            return Ok(());
+        }
+        let archived = self.archive(layout);
+        self.save(layout);
+        archived
+    }
+
+    fn check(&self) -> Result<(), String> {
+        match self.error.is_empty() {
+            true => Ok(()),
+            false => Err(self.error.clone()),
+        }
+    }
+
     /// The file's layout when its text changed since it was last read or written.
     fn read(&mut self) -> Option<Layout> {
         let text = match std::fs::read_to_string(&self.path) {
@@ -87,13 +136,14 @@ impl LayoutFile {
 }
 
 fn message(error: String) -> String {
-    format!("{NAME}: {error}。直前の配置のままです")
+    render("layout_kept", &[("file", NAME.into()), ("error", error)])
 }
 
 /// Applies an edit of the file and writes what changed, once a `POLL`; the window draws again
 /// by then without input, so an edit is applied while it is idle.
 pub(super) fn follow(ctx: &egui::Context, s: &mut Session) {
-    let Some(file) = s.layout_file.as_mut() else {
+    // A layout the list shows is not kept, nor replaced by an edit of the file.
+    let Some(file) = s.layout_file.as_mut().filter(|_| !s.picker.active()) else {
         return;
     };
     let elapsed = file.last.elapsed();
@@ -125,12 +175,18 @@ impl Layout {
     }
 
     /// Asks the main window to be at `rect`: outer position, inner size.
-    fn move_main(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+    pub(super) fn move_main(&mut self, ctx: &egui::Context, rect: egui::Rect) {
         let root = egui::ViewportId::ROOT;
         ctx.send_viewport_cmd_to(root, egui::ViewportCommand::OuterPosition(rect.min));
         ctx.send_viewport_cmd_to(root, egui::ViewportCommand::InnerSize(rect.size()));
         self.seen.insert(root, rect);
         self.main_hold = MAIN_HOLD;
+    }
+
+    /// The main window as `see_main` finds a native one at `rect`.
+    #[cfg(test)]
+    pub(in crate::keyboard) fn see_main_at(&mut self, rect: egui::Rect) {
+        self.seen.insert(egui::ViewportId::ROOT, rect);
     }
 
     /// Remembers where the main window is, in the terms of `seen`.

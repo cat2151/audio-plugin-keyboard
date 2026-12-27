@@ -1,7 +1,7 @@
 """Launch the release exe, wait for its window, close it with WM_CLOSE and check the exit.
 
-PASS: the window appears, the audio stream writes peaks to the probe file, and after
-WM_CLOSE the process exits with code 0 within 10 s.
+PASS: the window appears, the audio stream writes peaks to the probe file, the layout file
+shows up under LOCALAPPDATA, and after WM_CLOSE the process exits with code 0 within 10 s.
 The exe runs with LOCALAPPDATA under target/e2e, so the author's data is never touched.
 That directory is kept between runs (and never deleted here): the Surge data home inside
 it contains junctions into the real Surge data, which a recursive delete could follow. The
@@ -29,6 +29,9 @@ PROBE_TIMEOUT = 10.0
 TITLE = "Virtual MIDI keyboard"
 WINDOW_TIMEOUT = 60.0
 EXIT_TIMEOUT = 10.0
+LAYOUT_TIMEOUT = 10.0
+# The views of the default layout, in their order.
+DEFAULT = ["chain", "keyboard"]
 WM_CLOSE = 0x0010
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -66,6 +69,14 @@ def layout_path(local):
     return local / "audio-plugin-keyboard" / "layout-auto.toml"
 
 
+def unreached(local):
+    """An error unless the app writes its layout under `local`, where `forget_workspace`
+    removed it: the child took LOCALAPPDATA."""
+    if wait_for(lambda: layout_path(local).is_file(), LAYOUT_TIMEOUT):
+        return None
+    return f"no {layout_path(local)} was written: LOCALAPPDATA did not reach the app"
+
+
 def read_layout(local):
     """The app's `layout-auto.toml` under `local` as a table, or None while absent or broken."""
     try:
@@ -92,6 +103,16 @@ def root_views(layout):
 def window_views(layout):
     """The view names of each `[[window]]`."""
     return [views(w) for w in (layout or {}).get("window", [])]
+
+
+def is_default(layout):
+    return root_views(layout) == DEFAULT and not window_views(layout)
+
+
+def folded(layout, view):
+    """Whether the tabs holding `view` are folded."""
+    groups = (layout or {}).get("folded_tabs", [])
+    return any(view in [t.get("view") for t in group] for group in groups)
 
 
 def find(pid, title):
@@ -152,7 +173,7 @@ def main():
     PROBE.unlink(missing_ok=True)
     env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
     started = time.monotonic()
-    process = subprocess.Popen([str(EXE)], env=env)
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     try:
         hwnd = wait_window(process)
         if hwnd is None:
@@ -164,6 +185,10 @@ def main():
             print(f"FAIL: no audio callback peak in {PROBE}")
             return 1
         print(f"audio callback running ({len(peaks)} peak lines)")
+        error = unreached(LOCAL)
+        if error:
+            print(f"FAIL: {error}")
+            return 1
         user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
         closed = time.monotonic()
         try:

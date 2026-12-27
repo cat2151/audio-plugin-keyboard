@@ -21,7 +21,7 @@ impl Drop for Directory {
 fn inventory() -> Vec<Command> {
     ["A", "B", "C", "D"]
         .into_iter()
-        .map(|s| Command::new(s, s, "", "", s, &[(Key::A, Modifiers::NONE)], true))
+        .map(|s| Command::literal(s, s, "", "", s, &[(Key::A, Modifiers::NONE)], true))
         .collect()
 }
 
@@ -97,7 +97,7 @@ fn invalid_dispatch_and_unreadable_history_never_overwrite_history() {
         &ctx,
         State {
             pending: Some("Disabled action"),
-            pending_screen: "Keyboard",
+            pending_screen: super::KEYBOARD,
             ..Default::default()
         },
     );
@@ -124,7 +124,7 @@ fn an_unhandled_shortcut_does_not_become_successful_history() {
         &ctx,
         State {
             pending: Some("Next velocity"),
-            pending_screen: "Keyboard",
+            pending_screen: super::KEYBOARD,
             pending_query: "v".into(),
             ..Default::default()
         },

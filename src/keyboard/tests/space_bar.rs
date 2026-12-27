@@ -10,7 +10,7 @@ const GRAY: egui::Color32 = egui::Color32::from_gray(210);
 /// inside its clip.
 fn rnd(output: &egui::FullOutput) -> (egui::Rect, egui::Color32, bool) {
     let shown = texts(output);
-    let labels: Vec<_> = shown.iter().filter(|(t, _)| t == "Rnd").collect();
+    let labels: Vec<_> = shown.iter().filter(|(t, _)| t.starts_with("Rnd")).collect();
     let [(_, label)] = labels[..] else {
         panic!("{labels:?}");
     };
@@ -80,7 +80,7 @@ fn rnd_fits_the_default_window_under_a_macro_row_and_grows_with_the_window() {
     assert!(pane.contains_rect(bar), "{bar:?} in {pane:?}");
 
     let pad = s.pad_rect(Z).unwrap();
-    resize(&ctx, egui::vec2(996.0, 449.0));
+    resize(&ctx, egui::vec2(SIZE.x * 1.4, SIZE.y * 1.3));
     run(&ctx, &mut s, vec![], true);
     let (grown, _, unclipped) = rnd(&run(&ctx, &mut s, vec![], true));
     assert!(s.pad_rect(Z).unwrap().width() > pad.width());
@@ -164,10 +164,7 @@ fn a_click_then_space_ask_once_each() {
 
 #[test]
 fn rnd_names_its_keys_in_its_tooltip() {
-    for (view, tip) in [
-        (View::Simple, "Random patch  Space / F2"),
-        (View::Full, "Random patch  F2"),
-    ] {
+    for (view, keys) in [(View::Simple, "Space / F2"), (View::Full, "F2")] {
         let (ctx, mut s) = open_simple();
         s.view = view;
         run(&ctx, &mut s, vec![], true);
@@ -175,7 +172,10 @@ fn rnd_names_its_keys_in_its_tooltip() {
         run(&ctx, &mut s, pointer(at, None), true);
         let shown = (0..120).any(|_| {
             let output = run(&ctx, &mut s, vec![], true);
-            texts(&output).iter().any(|(t, _)| t == tip)
+            let texts = texts(&output);
+            ["Random patch", keys]
+                .iter()
+                .all(|tip| texts.iter().any(|(t, _)| t == tip))
         });
         assert!(shown, "{view:?}");
     }

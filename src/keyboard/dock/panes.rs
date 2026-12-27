@@ -3,7 +3,10 @@ use super::{
     GAP, Host, Later, Pane, Session, TAB_BAR, close, collapse, float, freed, open, reset,
     simplification, toggle,
 };
-use crate::keyboard::{analysis_panes, history_window, piano, settings_window, window};
+use crate::i18n::t;
+use crate::keyboard::{
+    analysis_panes, arpeggio, effects, history_window, piano, settings_window, window,
+};
 use eframe::egui;
 use egui_tiles::{Tile, TileId, Tiles, UiResponse};
 
@@ -24,13 +27,15 @@ pub(super) struct Panes<'a> {
 /// The name on the pane's tab.
 pub(super) fn title(s: &Session, pane: Pane) -> String {
     match pane {
-        Pane::Keyboard => "Keyboard".into(),
-        Pane::Settings => "設定".into(),
-        Pane::Piano => "Piano".into(),
+        Pane::Keyboard => t("pane_keyboard").into(),
+        Pane::Settings => t("pane_settings").into(),
+        Pane::Piano => t("pane_piano").into(),
         Pane::History => history_window::title(s),
-        Pane::Oscilloscope => "Oscilloscope".into(),
-        Pane::Lissajous => "Lissajous".into(),
-        Pane::Spectrum => "Spectrum".into(),
+        Pane::Oscilloscope => t("pane_oscilloscope").into(),
+        Pane::Lissajous => t("pane_lissajous").into(),
+        Pane::Spectrum => t("pane_spectrum").into(),
+        Pane::Chain => t("pane_chain").into(),
+        Pane::Arpeggio => t("pane_arpeggio").into(),
     }
 }
 
@@ -61,6 +66,8 @@ impl egui_tiles::Behavior<Pane> for Panes<'_> {
                 Pane::Oscilloscope => analysis_panes::oscilloscope(ui, s),
                 Pane::Lissajous => analysis_panes::lissajous(ui, s),
                 Pane::Spectrum => analysis_panes::spectrum(ui, s),
+                Pane::Chain => effects::show(ui, s),
+                Pane::Arpeggio => arpeggio::show(ui, s),
             }
         });
         UiResponse::None
@@ -142,6 +149,11 @@ pub(super) fn draw(ui: &mut egui::Ui, s: &mut Session, host: Host) {
     let Some(mut tree) = s.dock.lend(host) else {
         return;
     };
+    if s.picker.active() {
+        // The layout the list shows, as it would look, but out of reach.
+        ui.visuals_mut().disabled_alpha = 1.0;
+        ui.disable();
+    }
     let mut panes = Panes {
         s,
         host,

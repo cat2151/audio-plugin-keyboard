@@ -3,6 +3,7 @@
 //! notes and CC1.
 use crate::{
     chain_settings::{self, Settings as Patch},
+    i18n,
     smf::{
         self,
         model::{Event, Music, Track},
@@ -134,6 +135,21 @@ pub fn day_path(dir: &Path, date: &str) -> PathBuf {
 
 /// Today in local time, `YYYY-MM-DD`.
 pub fn today() -> String {
+    let t = local_time();
+    format!("{:04}-{:02}-{:02}", t[0], t[1], t[3])
+}
+
+/// Now in local time to the second, `YYYY-MM-DD_hh-mm-ss`.
+pub fn timestamp() -> String {
+    let t = local_time();
+    format!(
+        "{:04}-{:02}-{:02}_{:02}-{:02}-{:02}",
+        t[0], t[1], t[3], t[4], t[5], t[6]
+    )
+}
+
+/// The WORDs of SYSTEMTIME: year, month, day of the week, day, hour, minute, second, ms.
+fn local_time() -> [u16; 8] {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetLocalTime(time: *mut u16);
@@ -141,7 +157,7 @@ pub fn today() -> String {
     let mut local = [0u16; 8];
     // SAFETY: this aligned buffer holds all eight WORDs of SYSTEMTIME.
     unsafe { GetLocalTime(local.as_mut_ptr()) };
-    format!("{:04}-{:02}-{:02}", local[0], local[1], local[3])
+    local
 }
 
 fn meta(tick: u64, meta_type: u8, data: Vec<u8>) -> Event {
@@ -156,7 +172,7 @@ fn meta(tick: u64, meta_type: u8, data: Vec<u8>) -> Event {
 
 fn track(number: u64, entry: &Entry) -> Result<Track, String> {
     if entry.events.iter().any(|e| e.tick > entry.length) {
-        return Err("履歴の長さより後にeventがあります".into());
+        return Err(i18n::t("error_history_after_end").into());
     }
     let name = format!("#{number} {}", entry.kind.name());
     let mut events = vec![
@@ -196,12 +212,12 @@ pub fn append(path: &Path, entry: &Entry) -> Result<u64, String> {
         .filter(|h| {
             h[..8] == *b"MThd\0\0\0\x06" && h[8..10] == [0, 1] && h[12..] == DIVISION.to_be_bytes()
         })
-        .ok_or_else(|| shown("履歴のファイルではありません".into()))?;
+        .ok_or_else(|| shown(i18n::t("error_history_not_file").into()))?;
     let count = u16::from_be_bytes([header[TRACKS], header[TRACKS + 1]]);
     let next = count
         .checked_add(1)
         .filter(|&n| n <= 32767)
-        .ok_or_else(|| shown("1日の履歴が上限に達しました".into()))?;
+        .ok_or_else(|| shown(i18n::t("error_history_full").into()))?;
     let one = encode(vec![track(u64::from(next), entry)?])?;
     bytes.extend_from_slice(&one[HEADER..]);
     bytes[TRACKS..TRACKS + 2].copy_from_slice(&next.to_be_bytes());
@@ -209,19 +225,23 @@ pub fn append(path: &Path, entry: &Entry) -> Result<u64, String> {
     Ok(u64::from(next))
 }
 
+fn not_named(name: &str) -> String {
+    i18n::render("error_history_track_name", &[("name", name.into())])
+}
+
 fn entry(track: &Track) -> Result<(u64, Entry), String> {
-    let name = track.name().ok_or("名前の無いtrack")?;
+    let name = track
+        .name()
+        .ok_or_else(|| i18n::t("error_history_unnamed"))?;
     let (number, kind) = name
         .strip_prefix('#')
         .and_then(|n| n.split_once(' '))
-        .ok_or_else(|| format!("履歴のtrack名ではありません: {name}"))?;
-    let number = number
-        .parse()
-        .map_err(|_| format!("履歴のtrack名ではありません: {name}"))?;
+        .ok_or_else(|| not_named(&name))?;
+    let number = number.parse().map_err(|_| not_named(&name))?;
     let kind = [Kind::Phrase, Kind::Take, Kind::Loop]
         .into_iter()
         .find(|k| k.name() == kind)
-        .ok_or_else(|| format!("履歴の種類ではありません: {kind}"))?;
+        .ok_or_else(|| i18n::render("error_history_kind", &[("kind", kind.into())]))?;
     let find = |meta_type: u8| {
         track
             .events
@@ -234,7 +254,7 @@ fn entry(track: &Track) -> Result<(u64, Entry), String> {
     let tempo = find(TEMPO)
         .filter(|e| e.data.len() == 3)
         .map(|e| u32::from_be_bytes([0, e.data[0], e.data[1], e.data[2]]))
-        .ok_or("tempoの無い履歴")?;
+        .ok_or_else(|| i18n::t("error_history_no_tempo"))?;
     let events: Vec<Event> = track
         .events
         .iter()
@@ -260,7 +280,8 @@ fn entry(track: &Track) -> Result<(u64, Entry), String> {
 pub fn read(path: &Path) -> Result<Vec<(u64, Entry)>, String> {
     let music = smf::io::load(path)?;
     if music.division != DIVISION {
-        return Err(format!("{}: 履歴のファイルではありません", path.display()));
+        let not_history = i18n::t("error_history_not_file");
+        return Err(format!("{}: {not_history}", path.display()));
     }
     music.tracks.iter().map(entry).collect()
 }

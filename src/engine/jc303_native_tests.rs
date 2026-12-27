@@ -5,7 +5,6 @@ use crate::{
     chain_settings::{PluginState, Settings},
     host::PluginKey,
     native_test::native,
-    plugin_module::open_chain,
     sound_test::{RATE, peak},
 };
 use std::path::PathBuf;
@@ -20,7 +19,7 @@ const RELEASED_BLOCK: usize = 80;
 #[test]
 #[ignore = "requires installed JC303 CLAP and its factory presets"]
 fn an_opened_jc303_is_silent_until_played_and_plays_every_key() {
-    native(|| check(&open_chain(RATE, &spicy_devil()).unwrap()));
+    native(|| check(&Chain::open(RATE, &spicy_devil()).unwrap()));
 }
 
 #[test]
@@ -28,7 +27,7 @@ fn an_opened_jc303_is_silent_until_played_and_plays_every_key() {
 fn a_reloaded_jc303_is_silent_until_played_and_plays_every_key() {
     native(|| {
         let settings = spicy_devil();
-        let chain = open_chain(RATE, &settings).unwrap();
+        let chain = Chain::open(RATE, &settings).unwrap();
         check(&chain.reload(RATE, &settings).unwrap());
     });
 }

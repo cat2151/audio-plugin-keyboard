@@ -12,8 +12,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
     vec![
         one(
             "previous-setting",
-            "Previous setting",
-            "前の項目へ",
+            "cmd_previous_setting",
             "項目 選択 設定",
             "↑",
             (Key::ArrowUp, NONE),
@@ -21,8 +20,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "next-setting",
-            "Next setting",
-            "次の項目へ",
+            "cmd_next_setting",
             "項目 選択 設定",
             "↓",
             (Key::ArrowDown, NONE),
@@ -30,8 +28,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "decrease-value",
-            "Decrease value",
-            "値を下げる",
+            "cmd_decrease_value",
             "値 変更 設定",
             "←",
             (Key::ArrowLeft, NONE),
@@ -39,8 +36,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "increase-value",
-            "Increase value",
-            "値を上げる",
+            "cmd_increase_value",
             "値 変更 設定",
             "→",
             (Key::ArrowRight, NONE),
@@ -48,8 +44,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "decrease-value-more",
-            "Decrease value more",
-            "値を大きく下げる",
+            "cmd_decrease_value_more",
             "値 変更 大きく 設定",
             "Shift+←",
             (Key::ArrowLeft, SHIFT),
@@ -57,8 +52,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "increase-value-more",
-            "Increase value more",
-            "値を大きく上げる",
+            "cmd_increase_value_more",
             "値 変更 大きく 設定",
             "Shift+→",
             (Key::ArrowRight, SHIFT),
@@ -66,8 +60,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "toggle-pane",
-            "Open or close the pane",
-            "pane を開閉",
+            "cmd_toggle_pane",
             "開く 閉じる 表示 pane オシロスコープ リサジュー スペクトラム oscilloscope lissajous spectrum",
             "Enter",
             (Key::Enter, NONE),
@@ -75,8 +68,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "reset-layout",
-            "Reset layout",
-            "配置をリセット",
+            "cmd_reset_layout",
             "配置 リセット layout",
             "Enter",
             (Key::Enter, NONE),
@@ -84,8 +76,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "close-settings",
-            "Close settings",
-            "設定を閉じる",
+            "cmd_close_settings",
             "設定 閉じる",
             "Esc",
             (Key::Escape, NONE),

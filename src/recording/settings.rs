@@ -50,17 +50,6 @@ impl Mode {
     pub fn inversions(self) -> bool {
         matches!(self, Self::TriadInversions | Self::SeventhInversions)
     }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Note => "Note",
-            Self::Chromatic => "Chromatic",
-            Self::Triad => "Triad",
-            Self::Seventh => "Seventh",
-            Self::TriadInversions => "Triad inversions",
-            Self::SeventhInversions => "Seventh inversions",
-            Self::Letters => "c d e f g a b",
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

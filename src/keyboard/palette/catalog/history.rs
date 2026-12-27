@@ -13,8 +13,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
     vec![
         one(
             "previous-phrase",
-            "Previous phrase",
-            "前の phrase へ",
+            "cmd_previous_phrase",
             "phrase 選択 履歴",
             "↑",
             (Key::ArrowUp, NONE),
@@ -22,8 +21,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "next-phrase",
-            "Next phrase",
-            "次の phrase へ",
+            "cmd_next_phrase",
             "phrase 選択 履歴",
             "↓",
             (Key::ArrowDown, NONE),
@@ -31,8 +29,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "move-pin-up",
-            "Move pin up",
-            "ピンを上へ",
+            "cmd_move_pin_up",
             "ピン 並べ替え",
             "Ctrl+↑",
             (Key::ArrowUp, CTRL),
@@ -40,8 +37,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "move-pin-down",
-            "Move pin down",
-            "ピンを下へ",
+            "cmd_move_pin_down",
             "ピン 並べ替え",
             "Ctrl+↓",
             (Key::ArrowDown, CTRL),
@@ -49,8 +45,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "audition",
-            "Audition",
-            "試聴",
+            "cmd_audition",
             "試聴 再生 listen",
             "Space",
             (Key::Space, NONE),
@@ -58,8 +53,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "stop-audition",
-            "Stop audition",
-            "試聴停止",
+            "cmd_stop_audition",
             "試聴 停止",
             "Space",
             (Key::Space, NONE),
@@ -67,8 +61,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "make-loop",
-            "Make loop",
-            "Loop にする",
+            "cmd_make_loop",
             "loop ループ",
             "Enter",
             (Key::Enter, NONE),
@@ -76,8 +69,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "toggle-pin",
-            "Pin / unpin",
-            "ピン留め・解除",
+            "cmd_toggle_pin",
             "ピン 固定 pin",
             "P",
             (Key::P, NONE),
@@ -85,8 +77,7 @@ pub(super) fn commands(s: &Session) -> Vec<Command> {
         ),
         one(
             "close-history",
-            "Close history",
-            "History を閉じる",
+            "cmd_close_history",
             "履歴 閉じる",
             "Esc",
             (Key::Escape, NONE),

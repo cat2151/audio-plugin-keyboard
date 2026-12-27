@@ -200,6 +200,9 @@ fn retuned_lane() {
     let bass = patch(surge.clone(), state.clone());
     let mut elsewhere = surge.clone();
     elsewhere.id = "org.example.another-instrument".into();
+    let other = patch(elsewhere.clone(), state.clone());
+    // `retune` keeps the chain of `other` as a spare, so what cannot open is a third plugin.
+    elsewhere.id = "org.example.missing-instrument".into();
     let missing = patch(elsewhere.clone(), state.clone());
     // Lane 1 holds a note through every change of lane 0.
     reader.deliver(&mut engine, 1, keys::word(60, 100));
@@ -216,7 +219,7 @@ fn retuned_lane() {
     let reloaded = started.elapsed();
     // A chain of other plugins is opened anew and replaces the old one.
     let started = Instant::now();
-    engine.retune(0, &missing, &bass).unwrap();
+    engine.retune(0, &other, &bass).unwrap();
     let reopened = started.elapsed();
     // A patch that cannot open leaves the lane as it was.
     let failed = engine.retune(0, &bass, &missing);
@@ -373,5 +376,9 @@ fn the_analysis_sees_the_metronome_and_lets_go_of_its_queue_when_stopped() {
     }
 }
 
+#[path = "arpeggio_native_tests.rs"]
+mod arpeggio_stream;
+#[path = "bypass_native_tests.rs"]
+mod bypass;
 #[path = "macro_native_tests.rs"]
 mod macros;

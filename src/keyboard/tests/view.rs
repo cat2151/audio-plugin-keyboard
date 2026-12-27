@@ -5,6 +5,7 @@ use super::*;
 use crate::{
     engine::phrase::Command,
     history::Kind,
+    i18n::t,
     keyboard::{phrase::moving, view::View, window::FULL},
     workspace::{self, tests::scratch},
 };
@@ -13,7 +14,7 @@ use std::time::Duration;
 /// Clicks the ☰ menu's view row.
 fn toggle_view(ctx: &egui::Context, s: &mut Session) {
     click_text(ctx, s, "☰", egui::PointerButton::Primary);
-    click_text(ctx, s, FULL, egui::PointerButton::Primary);
+    click_text(ctx, s, t(FULL), egui::PointerButton::Primary);
 }
 
 fn drawn(ctx: &egui::Context, s: &mut Session) -> Vec<String> {
@@ -94,7 +95,7 @@ fn simple_reaches_no_take_loop_or_other_container_until_full() {
 fn simple_hides_the_recording_loop_container_and_mod_controls() {
     let (ctx, mut s) = open();
     let full = drawn(&ctx, &mut s);
-    for text in ["to song", "Init Saw", "Rnd", "☰"] {
+    for text in ["to song", "Init Saw", "Rnd: all", "☰"] {
         assert!(full.contains(&text.to_owned()), "{text} in {full:?}");
     }
     assert!(full.iter().any(|t| t.starts_with("mod")), "{full:?}");
@@ -105,7 +106,7 @@ fn simple_hides_the_recording_loop_container_and_mod_controls() {
     }
     assert!(!simple.iter().any(|t| t.starts_with("mod")), "{simple:?}");
     assert!(simple.iter().any(|t| t.starts_with("vel")), "{simple:?}");
-    assert!(simple.contains(&"Rnd".to_owned()) && simple.contains(&"☰".to_owned()));
+    assert!(simple.contains(&"Rnd: all".to_owned()) && simple.contains(&"☰".to_owned()));
 }
 
 /// The ids of the candidates the main window's palette lists.

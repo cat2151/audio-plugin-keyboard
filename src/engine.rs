@@ -1,6 +1,7 @@
 //! One output stream that renders every container's chain, sums them, and adds the metronome.
 //! The UI thread owns the chains; the audio callback holds only their processor handles.
 pub mod analysis;
+pub mod arpeggio;
 pub mod click;
 pub mod keys;
 pub mod layers;
@@ -8,8 +9,10 @@ pub mod macro_parameters;
 mod output;
 pub mod phrase;
 pub mod probe;
+mod retune;
+pub mod spares;
 
-use crate::{chain::Chain, plugin_module::open_chain};
+use crate::chain::Chain;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use keys::{Keys, Queue};
 use layers::LAYERS;
@@ -86,7 +89,9 @@ pub struct Engine {
     changes: mpsc::Sender<Change>,
     slots: Vec<Slot>,
     /// Chains replaced on their lanes, kept until the callback count passes theirs.
-    retired: Vec<(u64, Chain)>,
+    retired: Vec<spares::Retired>,
+    /// Open chains no lane plays, with what each plays.
+    spares: Vec<(crate::chain_settings::Settings, Chain)>,
     /// Callbacks finished so far.
     callbacks: Arc<AtomicU64>,
     /// What the analysis panes read while one is open.
@@ -113,6 +118,9 @@ impl Engine {
         let mut scratch = vec![0.0f32; MAX_BLOCK_FRAMES * channels];
         let mut words = [0u32; WORDS_PER_BLOCK];
         let mut routed = [0u32; WORDS_PER_BLOCK];
+        let mut ticks = arpeggio::Ticks::default();
+        // Frames rendered so far.
+        let mut frame = 0u64;
         let mut capture: Option<crate::scope_capture::Capture> = None;
         let mut parameters = [Default::default(); crate::keyboard::macros::MACROS];
         let stream = output
@@ -146,9 +154,15 @@ impl Engine {
                         crate::startup::mark(crate::startup::Stage::FirstChainRendered);
                     }
                     let now = std::time::Instant::now();
+                    let begin = frame;
                     for chunk in data.chunks_mut(MAX_BLOCK_FRAMES * channels) {
                         chunk.fill(0.0);
-                        let scratch = &mut scratch[..chunk.len()];
+                        let block = arpeggio::Block {
+                            frame,
+                            frames: chunk.len() / channels,
+                            rate,
+                            now,
+                        };
                         let mut note_on = None;
                         for lane in &mut lanes {
                             let (index, bindings) = (lane.index, &lane.bindings);
@@ -163,11 +177,22 @@ impl Engine {
                                             }
                                         });
                                     }
-                                    keys.take(now, &mut words)
+                                    keys.block(&block, &mut words, &mut ticks)
                                 }
-                                Err(_) => 0,
+                                Err(_) => {
+                                    ticks.clear();
+                                    0
+                                }
                             };
                             note_on = analysis::last_note_on(&words[..count]).or(note_on);
+                            for (at, word) in ticks.later() {
+                                note_on = analysis::last_note_on(&[word]).or(note_on);
+                                if let Some(probe) = &probe {
+                                    let past = frame - begin + at as u64;
+                                    let at = now + arpeggio::length(past, rate);
+                                    probe.word(at, lane.index, word);
+                                }
+                            }
                             if let Some(probe) = &probe {
                                 for &word in &words[..count] {
                                     probe.word(now, lane.index, word);
@@ -187,15 +212,19 @@ impl Engine {
                                     lane.bindings = Default::default();
                                     lane.failure.store(code, Ordering::Release);
                                 }
-                                let words = if lane.drums {
-                                    let n = layers::route(&words[..count], row, &mut routed);
-                                    &routed[..n]
-                                } else {
-                                    &words[..count]
-                                };
-                                if render.process(words, scratch, channels) {
-                                    for (sum, sample) in chunk.iter_mut().zip(scratch.iter()) {
-                                        *sum += sample;
+                                for (part, words) in ticks.cut(&words[..count], block.frames) {
+                                    let words = if lane.drums {
+                                        let n = layers::route(words, row, &mut routed);
+                                        &routed[..n]
+                                    } else {
+                                        words
+                                    };
+                                    let part = part.start * channels..part.end * channels;
+                                    let scratch = &mut scratch[..part.len()];
+                                    if render.process(words, scratch, channels) {
+                                        for (sum, sample) in chunk[part].iter_mut().zip(scratch) {
+                                            *sum += *sample;
+                                        }
                                     }
                                 }
                             }
@@ -204,6 +233,7 @@ impl Engine {
                         if let Some(capture) = &mut capture {
                             analysis::record(capture, chunk, channels, note_on);
                         }
+                        frame += block.frames as u64;
                     }
                     if let Some(probe) = &probe {
                         let peak = data.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
@@ -224,6 +254,7 @@ impl Engine {
             changes: sender,
             slots: Vec::new(),
             retired: Vec::new(),
+            spares: Vec::new(),
             callbacks,
             analysis: None,
             retired_analyses: Vec::new(),
@@ -285,105 +316,28 @@ impl Engine {
             .map_err(|_| STOPPED.into())
     }
 
-    /// Plays `settings` on `lane`, whose chain plays `current`; the other lanes play on.
-    /// The same plugins reload their states in place, others open a new chain. On failure
-    /// `lane` keeps `current`.
-    pub fn retune(
-        &mut self,
-        lane: usize,
-        current: &crate::chain_settings::Settings,
-        settings: &crate::chain_settings::Settings,
-    ) -> Result<(), String> {
-        if lane >= self.slots.len() {
-            return Err(format!("no instrument on lane {lane}"));
-        }
-        if self.slots[lane].drums {
-            return Err("drumの行の音色は差し替えられません".into());
-        }
-        if current.same_plugins(settings)
-            && self.slots[lane].chains.len() == 1
-            && self.release(lane)
-            && let Some(chain) = self.slots[lane].chains.pop()
-        {
-            return match chain.reload(self.rate, settings) {
-                Ok(chain) => self.place(lane, chain),
-                // A failed reload has destroyed the chain; `current` plays again.
-                Err(error) => {
-                    let chain = open_chain(self.rate, current)
-                        .map_err(|reopen| format!("{error}; {reopen}"))?;
-                    self.place(lane, chain).and(Err(error))
-                }
-            };
-        }
-        let chain = open_chain(self.rate, settings)?;
-        self.place(lane, chain)
-    }
-
-    /// Silences `lane` and waits until no callback renders its chain; `false` when the stream
-    /// did not get that far in time, with the lane still rendering.
-    fn release(&mut self, lane: usize) -> bool {
-        let released = self.released_after();
-        let slot = &self.slots[lane];
-        let drums = slot.drums;
-        if self
-            .render(lane, renders(&[]), drums, Bindings::default())
-            .is_err()
-        {
-            return false;
-        }
-        let deadline = std::time::Instant::now() + RELEASE_TIMEOUT;
-        while self.callbacks.load(Ordering::Acquire) < released {
-            if std::time::Instant::now() >= deadline {
-                let bindings = slot.bindings.unwrap_or_default();
-                let _ = self.render(lane, renders(&slot.chains), drums, bindings);
-                return false;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        true
-    }
-
-    /// Renders `chain` on `lane`; the chain it replaces is destroyed once released.
-    fn place(&mut self, lane: usize, chain: Chain) -> Result<(), String> {
-        self.place_all(lane, vec![chain], false)
-    }
-
-    /// Renders `chains` on `lane`, as drum rows with `drums`; the chains they replace are
-    /// destroyed once released.
-    fn place_all(&mut self, lane: usize, chains: Vec<Chain>, drums: bool) -> Result<(), String> {
-        // A new chain has new parameters: the next parameter sweep binds them.
-        self.render(lane, renders(&chains), drums, Bindings::default())?;
-        let released = self.released_after();
-        let slot = &mut self.slots[lane];
-        let old = std::mem::replace(&mut slot.chains, chains);
-        slot.drums = drums;
-        slot.bindings = None;
-        slot.failure.store(0, Ordering::Release);
-        self.retired
-            .extend(old.into_iter().map(|chain| (released, chain)));
-        // The new instruments have not heard the CC1 the old ones had.
-        slot.queue.lock().unwrap().resend();
-        Ok(())
-    }
-
-    /// Plays the drum rows on `lane`: each chain of `chains`, Kick to Percussion, plays its
-    /// row's note at the row's output pitch. The other lanes play on.
-    pub fn drums(&mut self, lane: usize, chains: Vec<Chain>) -> Result<(), String> {
-        if lane >= self.slots.len() || chains.len() != LAYERS {
-            return Err(format!("no drum rows for lane {lane}"));
-        }
-        self.place_all(lane, chains, true)
-    }
-
     /// Opens a chain at the stream's rate, to hand to `drums`.
     pub fn open_chain(&self, settings: &crate::chain_settings::Settings) -> Result<Chain, String> {
-        open_chain(self.rate, settings)
+        Chain::open(self.rate, settings)
     }
 
     /// Opens a chain at the stream's rate and adds it; the other lanes play on meanwhile.
     pub fn open(&mut self, settings: &crate::chain_settings::Settings) -> Result<usize, String> {
-        let chain = open_chain(self.rate, settings)?;
+        let chain = Chain::open(self.rate, settings)?;
         self.add(chain)
+    }
+
+    /// Switches the effects' bypasses of `settings`, which the chain of `lane` plays otherwise,
+    /// without cutting what sounds.
+    pub fn set_bypass(
+        &self,
+        lane: usize,
+        settings: &crate::chain_settings::Settings,
+    ) -> Result<(), String> {
+        match self.slots.get(lane).map(|slot| slot.chains.as_slice()) {
+            Some([chain]) => chain.set_bypass(settings),
+            _ => Err(format!("no effects on lane {lane}")),
+        }
     }
 
     /// Queues UMP words for `lane`'s next block; unknown lanes drop them.
@@ -420,13 +374,16 @@ impl Engine {
     }
 
     /// Call once per UI frame: plugin main-thread callbacks are delivered from here.
-    /// Also destroys the replaced chains the callback has let go of.
+    /// Also collects the replaced chains the callback has let go of.
     pub fn pump(&mut self) {
         for chain in self.slots.iter().flat_map(|slot| &slot.chains) {
             chain.pump();
         }
+        for (_, chain) in &self.spares {
+            chain.pump();
+        }
+        self.collect();
         let callbacks = self.callbacks.load(Ordering::Acquire);
-        self.retired.retain(|(released, _)| *released > callbacks);
         self.retired_analyses
             .retain(|(released, _)| *released > callbacks);
     }

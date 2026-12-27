@@ -7,6 +7,7 @@ use crate::{
         ProcessorRef,
         parameters::{ParameterValue, domain::Position},
     },
+    i18n,
     instrument_macros::Instrument,
     keyboard::macros::{MACROS, Target},
 };
@@ -23,10 +24,11 @@ pub struct Binding {
 pub type Bindings = [Option<Binding>; MACROS];
 
 /// Prepares `chain` and binds Macro N to the eligible parameter `instrument` names for it.
-/// Call with no callback rendering the chain.
+/// Call with no callback rendering the chain: the first listing fills the map in which the
+/// callback looks up the parameter changes the plugin reports.
 pub fn bind(chain: &Chain, instrument: Instrument) -> Result<Bindings, String> {
     chain.prepare_parameters()?;
-    let parameters = chain.parameters()?;
+    let parameters = chain.parameter_metadata()?;
     let mut bindings = [None; MACROS];
     for (index, binding) in bindings.iter_mut().enumerate() {
         let Some(parameter) =
@@ -92,7 +94,7 @@ fn swept_instrument(sweeps: &MacroSweeps) -> Option<Instrument> {
 
 impl Engine {
     /// Sweeps `lane`'s Macros of `sweeps`; unknown lanes ignore it. The first parameter sweep
-    /// on a chain binds its Macro parameters, which silences the lane for a few callbacks;
+    /// on a chain binds its Macro parameters, which silences the lane meanwhile;
     /// binding at chain open instead would delay the first sound.
     pub fn macros(&mut self, lane: usize, sweeps: MacroSweeps) -> Result<(), String> {
         let Some(slot) = self.slots.get(lane) else {
@@ -111,7 +113,7 @@ impl Engine {
     fn bind_macros(&mut self, lane: usize, instrument: Instrument) -> Result<(), String> {
         self.slots[lane].bindings = Some(Bindings::default());
         if !self.release(lane) {
-            return Err("Macro を送れません: 音声が止まりません".into());
+            return Err(i18n::t("error_macro_release").into());
         }
         let bound = match self.slots[lane].chains.first() {
             Some(chain) => bind(chain, instrument),
@@ -123,7 +125,7 @@ impl Engine {
         self.render(lane, super::renders(&slot.chains), slot.drums, bindings)?;
         bound
             .map(|_| ())
-            .map_err(|error| format!("Macro を送れません: {error}"))
+            .map_err(|error| i18n::with_error("error_macro", error))
     }
 
     /// What stopped a lane's Macro parameters in the callback since the last call; that lane
@@ -134,7 +136,10 @@ impl Engine {
             let code = slot.failure.swap(0, Ordering::AcqRel);
             if code != 0 {
                 slot.bindings = Some(Bindings::default());
-                failure = Some(format!("Macro を送れません ({code})"));
+                failure = Some(i18n::render(
+                    "error_macro_code",
+                    &[("code", code.to_string())],
+                ));
             }
         }
         failure

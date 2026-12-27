@@ -6,6 +6,7 @@ use crate::{
     host::PluginKey,
     patch_reference::{PatchReference, Source},
 };
+use cmrt_patches::{PatchRole, PatchRoleIndex, PatchRoleInput};
 use rand::{Rng, seq::SliceRandom};
 use std::{
     path::PathBuf,
@@ -22,6 +23,8 @@ pub struct Candidate {
     pub display: String,
     pub normalized_display: String,
     pub selector_category: Option<String>,
+    /// What the patch is for, as cmrt and the player's patch browser sort it.
+    pub role: PatchRole,
     /// The catalog path, with Dexed's program selector.
     pub path: PathBuf,
     pub bundle_path: PathBuf,
@@ -82,7 +85,7 @@ impl Candidate {
 }
 
 /// The distinct `plugin_id`s of `candidates`, in the order they first appear.
-pub fn plugins(candidates: &[Candidate]) -> Vec<&str> {
+pub fn plugins<'a>(candidates: impl IntoIterator<Item = &'a Candidate>) -> Vec<&'a str> {
     let mut ids: Vec<&str> = vec![];
     for candidate in candidates {
         if !ids.contains(&candidate.plugin_id.as_str()) {
@@ -92,11 +95,66 @@ pub fn plugins(candidates: &[Candidate]) -> Vec<&str> {
     ids
 }
 
-/// Every plugin is equally likely, then every patch of it; `None` without a patch.
-pub fn choose<'a>(candidates: &'a [Candidate], rng: &mut impl Rng) -> Option<&'a Candidate> {
-    let plugin = *plugins(candidates).choose(rng)?;
-    let patches: Vec<_> = candidates
+/// The patches a random patch is chosen from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Choice {
+    All,
+    /// The chord role only, for pads that play chords.
+    Chord,
+}
+
+impl Choice {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Chord => "chord",
+        }
+    }
+
+    fn includes(self, candidate: &Candidate) -> bool {
+        self == Self::All || candidate.role == PatchRole::Chord
+    }
+}
+
+/// What a random patch waits for, shown over the pads.
+pub enum Wait<'a> {
+    /// The spare chain's patch being prepared.
+    Spare,
+    Catalog,
+    /// The plugin of this name opening on no chain yet.
+    Starting(&'a str),
+    /// A patch of the plugin of this name, on a chain already open.
+    Loading(&'a str),
+}
+
+impl Wait<'_> {
+    pub fn text(&self) -> String {
+        let plugin = |key, name: &str| crate::i18n::render(key, &[("plugin", name.into())]);
+        match self {
+            Self::Spare => crate::i18n::t("wait_spare").into(),
+            Self::Catalog => crate::i18n::t("wait_catalog").into(),
+            Self::Starting(name) => plugin("wait_plugin_start", name),
+            Self::Loading(name) => plugin("wait_patch_load", name),
+        }
+    }
+}
+
+/// Every plugin with a patch in `choice` is equally likely, then every such patch of it; `None`
+/// without a patch. `playing`, the display of the patch to replace, is left out: choosing it
+/// again would look as if nothing had happened.
+pub fn choose<'a>(
+    candidates: &'a [Candidate],
+    choice: Choice,
+    playing: Option<&str>,
+    rng: &mut impl Rng,
+) -> Option<&'a Candidate> {
+    let included: Vec<_> = candidates
         .iter()
+        .filter(|c| choice.includes(c) && Some(c.display.as_str()) != playing)
+        .collect();
+    let plugin = *plugins(included.iter().copied()).choose(rng)?;
+    let patches: Vec<_> = included
+        .into_iter()
         .filter(|c| c.plugin_id == plugin)
         .collect();
     patches.choose(rng).copied()
@@ -106,6 +164,8 @@ pub fn choose<'a>(candidates: &'a [Candidate], rng: &mut impl Rng) -> Option<&'a
 pub struct Loaded {
     /// The installed patches a random patch is chosen from.
     pub candidates: Vec<Candidate>,
+    /// The distinct plugins of `candidates`.
+    pub plugins: Vec<String>,
     /// The drum rows' instruments, Kick to Percussion, or why they cannot play.
     pub drums: Result<Vec<Settings>, String>,
 }
@@ -139,11 +199,26 @@ fn candidates(
             display: patch.reference.display.clone(),
             normalized_display: patch.normalized_display.clone(),
             selector_category: patch.selector_category.clone(),
+            role: PatchRole::Etc,
             path: plugin.patch_base.resolve(path).into(),
             bundle_path: plugin.plugin_path.clone().into(),
         });
     }
     candidates
+}
+
+/// Sets each patch's role by cmrt's own rules.
+fn classify(candidates: &mut [Candidate]) {
+    let inputs = candidates.iter().map(|c| PatchRoleInput {
+        display: &c.display,
+        normalized_display: &c.normalized_display,
+        selector_category: c.selector_category.as_deref(),
+        plugin: Some(&c.plugin_name),
+    });
+    let index = PatchRoleIndex::build(inputs, &[]);
+    for candidate in candidates {
+        candidate.role = index.role_of(&candidate.display).unwrap_or(PatchRole::Etc);
+    }
 }
 
 /// Builds cmrt's catalog from its portable/ files first when it is absent (fetched if needed).
@@ -152,12 +227,14 @@ pub(crate) fn load() -> Result<Loaded, String> {
         eprintln!("Patch catalog from portable/ failed: {error:#}");
     }
     let loaded = cmrt_tui_core::patch_catalog_cache::load().map_err(|e| format!("{e:#}"))?;
-    let installed: Vec<_> = candidates(loaded)
+    let mut installed: Vec<_> = candidates(loaded)
         .into_iter()
         .filter(Candidate::installed)
         .collect();
+    classify(&mut installed);
     let drums = drums::kit(&installed);
     Ok(Loaded {
+        plugins: plugins(&installed).into_iter().map(String::from).collect(),
         candidates: installed,
         drums,
     })
@@ -209,28 +286,20 @@ impl Catalog {
     }
 }
 
-/// A random patch being prepared for a container.
+/// A patch being prepared on a worker.
 pub struct Preparing {
-    pub container: usize,
     result: Receiver<Result<PluginState, String>>,
 }
 
 impl Preparing {
     /// Prepares `candidate` on a worker; `done` runs on the worker when it has.
-    pub fn start(
-        container: usize,
-        candidate: Candidate,
-        done: impl FnOnce() + Send + 'static,
-    ) -> Self {
+    pub fn start(candidate: Candidate, done: impl FnOnce() + Send + 'static) -> Self {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(candidate.prepare());
             done();
         });
-        Self {
-            container,
-            result: rx,
-        }
+        Self { result: rx }
     }
 
     /// The prepared slot once the worker is done.

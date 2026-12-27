@@ -1,17 +1,22 @@
 //! What the keyboard pane draws: the controls, the lap bar, the pads and the error.
 use super::{
-    Session, choices,
+    Session, arpeggio, choices,
     dock::{self, Host, Pane},
     macros, panel, play,
     setup::{self, Item},
     view::{self, View},
 };
 use crate::{
+    i18n::t,
     pads,
-    recording::{Mode, Pad, ROW_KEYS, Range, Settings, drums, pitches},
+    recording::{Mode, Pad, ROW_KEYS, Range},
 };
 use eframe::egui;
 use std::time::Duration;
+
+mod names;
+use names::caption;
+pub(super) use names::{note_name, pitch_class};
 
 pub const TITLE: &str = "Virtual MIDI keyboard";
 /// The least side of a pad, and the Simple view's in a pane of the size `PANE`.
@@ -20,82 +25,22 @@ const PAD: f32 = 46.0;
 const LAP: f32 = 10.0;
 /// Height of the Simple view's `Rnd`, in pads.
 const RND: f32 = 0.6;
-/// Four rows of pads with their stagger, `Rnd` in the next 28 points, and the controls with one
-/// row of Macros. Whole points, as a window's size is.
+/// Four rows of pads with their stagger, `Rnd` in the next 28 points, and the controls with one row
+/// of Macros. Whole points, as a window's size is.
 pub(super) const PANE: egui::Vec2 = egui::vec2(PAD * 15.5, PAD * 4.0 + 28.0 + 100.0);
 pub(super) const RECORDING: egui::Color32 = egui::Color32::from_rgb(0xf9, 0x26, 0x72);
 pub(super) const REC_IDLE: egui::Color32 = egui::Color32::from_rgb(0xa0, 0x18, 0x48);
 pub(super) const BUTTON: f32 = 26.0;
 pub(super) const TONIC: egui::Color32 = egui::Color32::from_rgb(0xe6, 0xdb, 0x74);
-/// The ☰ row that shows the Full view while unchecked and the Simple one while checked.
-pub(super) const FULL: &str = "Full 表示";
-/// Horizontal stagger of the `z`, `a`, `q` and `1` rows, in pads.
-const STAGGER: [f32; 4] = [1.25, 0.75, 0.5, 0.0];
+/// The key of the ☰ row that shows the Full view while unchecked and the Simple one while
+/// checked.
+pub(super) const FULL: &str = "keyboard_full_view";
+/// Horizontal stagger of the `z`, `a`, `q` and `1` rows, in pads; `q` is right of `Tab`.
+const STAGGER: [f32; 4] = [2.25, 1.75, TAB, 1.0];
+/// Width of the `Tab` key, in pads.
+const TAB: f32 = 1.5;
 /// A pad or `Rnd` while nothing holds it.
 const FACE: egui::Color32 = egui::Color32::from_gray(210);
-
-pub(super) fn pitch_class(pitch: u8) -> &'static str {
-    [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ][usize::from(pitch % 12)]
-}
-
-/// Pitch class and octave, `C4` for 60.
-pub(super) fn note_name(pitch: u8) -> String {
-    format!("{}{}", pitch_class(pitch), i16::from(pitch) / 12 - 1)
-}
-
-/// Root position from the root, e.g. `Dm7`; `None` for an unnamed stack.
-fn chord_name(notes: &[u8]) -> Option<String> {
-    let root = *notes.first()?;
-    let above: Vec<u8> = notes[1..].iter().map(|&p| p - root).collect();
-    let quality = match above.as_slice() {
-        [4, 7] => "",
-        [3, 7] => "m",
-        [3, 6] => "dim",
-        [4, 8] => "aug",
-        [4, 7, 11] => "M7",
-        [4, 7, 10] => "7",
-        [3, 7, 10] => "m7",
-        [3, 6, 10] => "m7b5",
-        [3, 7, 11] => "mM7",
-        [3, 6, 9] => "dim7",
-        _ => return None,
-    };
-    Some(format!("{}{quality}", pitch_class(root)))
-}
-
-/// Pad caption and whether its note or chord root is the tonic.
-fn caption(t: &Settings, pad: Pad) -> (String, bool) {
-    let notes = pitches(t, pad);
-    if t.drums {
-        let lane = notes
-            .first()
-            .and_then(|p| drums::NOTES.iter().position(|n| n == p));
-        return (lane.map_or("", |i| drums::NAMES[i]).into(), false);
-    }
-    match (pad, t.mode.chord_notes()) {
-        (Pad::Row { .. }, Some(tones)) => {
-            // Same pad without inversions: root position, so the stack has a name.
-            let mut root = *t;
-            root.mode = if tones == 3 {
-                Mode::Triad
-            } else {
-                Mode::Seventh
-            };
-            let stack = pitches(&root, pad);
-            let tonic = stack.first().is_some_and(|p| p % 12 == t.key().tonic);
-            (chord_name(&stack).unwrap_or_default(), tonic)
-        }
-        (Pad::Row { .. }, None) => notes.first().map_or((String::new(), false), |&p| {
-            (note_name(p), p % 12 == t.key().tonic)
-        }),
-        (Pad::Letter(_) | Pad::Pitch(_), _) => (
-            notes.first().map_or(String::new(), |&p| note_name(p)),
-            false,
-        ),
-    }
-}
 
 /// The windows whose keys sound by mouse, each holding at most one pad.
 #[derive(Clone, Copy)]
@@ -165,7 +110,9 @@ fn pad(ui: &mut egui::Ui, s: &Session, side: f32, pad: Pad, label: &str) -> egui
         egui::Color32::BLACK,
     );
     match kit {
-        Some(name) => response.on_hover_text(format!("{name}  ·  Kit range  ↑ / ↓")),
+        Some(name) => {
+            response.on_hover_text(format!("{name}  ·  {}  ↑ / ↓", t("keyboard_kit_range")))
+        }
         None => response,
     }
 }
@@ -180,7 +127,7 @@ fn space_bar(ui: &mut egui::Ui, s: &mut Session, host: Host, side: f32) {
             ui.allocate_exact_size(size, egui::Sense::click()).1
         })
         .inner
-        .on_hover_text("Random patch  Space / F2");
+        .on_hover_ui(|ui| choices::random_tip(ui, s, "Space / F2"));
     let held = response.is_pointer_button_down_on() || play::space_held(ui.ctx(), s, host);
     let p = ui.painter();
     let fill = if held { RECORDING } else { FACE };
@@ -188,7 +135,7 @@ fn space_bar(ui: &mut egui::Ui, s: &mut Session, host: Host, side: f32) {
     p.text(
         response.rect.center(),
         egui::Align2::CENTER_CENTER,
-        "Rnd",
+        choices::random_label(s),
         egui::FontId::proportional(13.0 * side / PAD),
         egui::Color32::BLACK,
     );
@@ -245,11 +192,11 @@ fn transport(ui: &mut egui::Ui, s: &Session) -> Option<bool> {
             ui.allocate_exact_size(egui::vec2(BUTTON, BUTTON), egui::Sense::click());
         let enabled = rec != armed;
         let tip = if rec {
-            "Rec  Space"
+            format!("{}  Space", t("keyboard_rec"))
         } else {
-            "Stop  Esc / Shift+Space"
+            format!("{}  Esc / Shift+Space", t("keyboard_stop"))
         };
-        let response = response.on_hover_text(tip).on_disabled_hover_text(tip);
+        let response = response.on_hover_text(&tip).on_disabled_hover_text(&tip);
         if enabled && response.clicked() {
             clicked = Some(rec);
         }
@@ -280,20 +227,24 @@ fn transport(ui: &mut egui::Ui, s: &Session) -> Option<bool> {
     clicked
 }
 
-/// The other panes, with the keys that also toggle them.
+/// The other panes, with the keys that also toggle them, if any.
 fn menu(ui: &mut egui::Ui, s: &mut Session) {
     ui.menu_button("☰", |ui| {
         // Wide enough for the keys; the popup shifts left inside the window.
         ui.set_min_width(150.0);
         for (label, key, pane, focus) in [
-            ("設定", "Ctrl+,", Pane::Settings, false),
-            ("Piano", "Ctrl+.", Pane::Piano, false),
-            ("History", "Ctrl+J", Pane::History, true),
+            ("pane_chain", "", Pane::Chain, false),
+            ("pane_settings", "Ctrl+,", Pane::Settings, false),
+            ("pane_piano", "Ctrl+.", Pane::Piano, false),
+            ("pane_history", "Ctrl+J", Pane::History, true),
         ] {
             // egui paints shortcuts in the weak color, unreadable on the hovered row.
             let key = egui::RichText::new(key).color(ui.visuals().text_color());
             let open = s.dock.has(pane);
-            let button = egui::Button::new(label).shortcut_text(key).selected(open);
+            let mut button = egui::Button::new(t(label)).selected(open);
+            if !key.is_empty() {
+                button = button.shortcut_text(key);
+            }
             if ui.add(button).clicked() {
                 dock::toggle(s, pane, focus);
                 ui.close();
@@ -301,7 +252,7 @@ fn menu(ui: &mut egui::Ui, s: &mut Session) {
         }
         ui.separator();
         let full = s.full();
-        if ui.add(egui::Button::new(FULL).selected(full)).clicked() {
+        if ui.add(egui::Button::new(t(FULL)).selected(full)).clicked() {
             let view = if full { View::Simple } else { View::Full };
             view::set(s, view);
             ui.close();
@@ -309,10 +260,42 @@ fn menu(ui: &mut egui::Ui, s: &mut Session) {
     });
 }
 
-/// The mode the pads play, with the key that steps it.
-fn mode(ui: &mut egui::Ui, s: &Session) {
-    ui.label(format!("{}  Tab", s.settings().mode.label()))
-        .on_hover_text(setup::tip(Item::Mode));
+/// The mode in the few words that fit on the `Tab` key.
+pub(super) fn tab_caption(mode: Mode) -> &'static str {
+    t(match mode {
+        Mode::Note => "mode_note",
+        Mode::Chromatic => "mode_chromatic",
+        Mode::Triad => "mode_triad",
+        Mode::Seventh => "mode_seventh",
+        Mode::TriadInversions => "mode_triad_inversions",
+        Mode::SeventhInversions => "mode_seventh_inversions",
+        // Note names, the same in every language.
+        Mode::Letters => return "c d e f\ng a b",
+    })
+}
+
+/// The `Tab` key left of `q`, with the mode it steps.
+fn tab(ui: &mut egui::Ui, s: &Session, side: f32) {
+    let k = side / PAD;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(side * TAB, side), egui::Sense::hover());
+    let p = ui.painter().with_clip_rect(rect);
+    p.rect_filled(rect.shrink(1.0), 3.0, FACE);
+    p.text(
+        rect.left_top() + egui::vec2(5.0, 3.0) * k,
+        egui::Align2::LEFT_TOP,
+        "Tab",
+        egui::FontId::monospace(15.0 * k),
+        egui::Color32::BLACK,
+    );
+    p.text(
+        rect.center_bottom() - egui::vec2(0.0, 3.0) * k,
+        egui::Align2::CENTER_BOTTOM,
+        tab_caption(s.settings().mode),
+        egui::FontId::proportional(11.0 * k),
+        egui::Color32::BLACK,
+    );
+    response.on_hover_text(setup::tip(Item::Mode));
 }
 
 fn playing(ui: &mut egui::Ui, s: &mut Session, host: Host) {
@@ -327,8 +310,11 @@ fn playing(ui: &mut egui::Ui, s: &mut Session, host: Host) {
             panel::switch(ui, s);
             panel::to_song(ui, s);
             choices::container(ui, s);
+        } else {
+            panel::repeat(ui, s);
+            panel::rest(ui, s);
+            arpeggio::button(ui, s);
         }
-        mode(ui, s);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             menu(ui, s);
             choices::expression(ui, s);
@@ -343,6 +329,7 @@ fn playing(ui: &mut egui::Ui, s: &mut Session, host: Host) {
     match s.settings().mode {
         Mode::Letters => {
             ui.horizontal(|ui| {
+                tab(ui, s, side);
                 for (i, label) in pads::LETTER_LABELS.iter().enumerate() {
                     let at = Pad::Letter(i as u8);
                     keys.push((at, pad(ui, s, side, at, label)));
@@ -352,7 +339,11 @@ fn playing(ui: &mut egui::Ui, s: &mut Session, host: Host) {
         _ => {
             for row in (0..4u8).rev() {
                 ui.horizontal(|ui| {
-                    ui.add_space(side * STAGGER[usize::from(row)]);
+                    if row == 2 {
+                        tab(ui, s, side);
+                    } else {
+                        ui.add_space(side * STAGGER[usize::from(row)]);
+                    }
                     for column in 0..ROW_KEYS[usize::from(row)] {
                         let label = pads::ROW_LABELS[usize::from(row)][usize::from(column)];
                         let at = Pad::Row { row, column };
@@ -368,6 +359,25 @@ fn playing(ui: &mut egui::Ui, s: &mut Session, host: Host) {
     if !s.full() {
         space_bar(ui, s, host, side);
     }
+    if let Some(text) = &s.waiting {
+        let pads = keys.iter().map(|(_, r)| r.rect);
+        waiting(ui, pads.fold(egui::Rect::NOTHING, egui::Rect::union), text);
+    }
+}
+
+/// `text` over `pads`, which are dimmed but still play.
+fn waiting(ui: &egui::Ui, pads: egui::Rect, text: &str) {
+    let p = ui.painter();
+    p.rect_filled(pads, 3.0, egui::Color32::from_black_alpha(150));
+    let font = egui::FontId::proportional(18.0);
+    let text = p.layout(text.into(), font, egui::Color32::WHITE, pads.width() - 48.0);
+    let size = text.size() + egui::vec2(32.0, 20.0);
+    let panel = egui::Rect::from_center_size(pads.center(), size);
+    let edge = egui::Stroke::new(2.0_f32, TONIC);
+    p.rect_filled(panel, 6.0, egui::Color32::from_gray(30));
+    p.rect_stroke(panel, 6.0, edge, egui::StrokeKind::Inside);
+    let at = panel.center() - text.size() / 2.0;
+    p.galley(at, text, egui::Color32::WHITE);
 }
 
 /// The frame lights while recording.

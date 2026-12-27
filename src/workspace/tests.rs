@@ -124,6 +124,40 @@ fn containers_read_back_as_written() {
 }
 
 #[test]
+fn edited_effects_come_back_in_their_order_with_their_bypasses() {
+    use crate::keyboard::{EffectEdit, Session};
+    let effect = |name: &str| PluginState {
+        preset_name: Some(name.into()),
+        ..instrument()
+    };
+    let mut saved = containers();
+    saved[1].patch.effects = ["Chorus", "Delay", "Reverb"].map(effect).to_vec();
+    let mut session = Session::new(|_| false);
+    session.restore(Some(saved), None);
+    for edit in [
+        EffectEdit::Bypass(2),
+        EffectEdit::Move { from: 2, to: 0 },
+        EffectEdit::Remove(1),
+    ] {
+        let patch = session.edited(1, edit).unwrap();
+        session.set_patch(1, patch);
+    }
+    let path = containers_path(&scratch("workspace-effects"));
+    replace(
+        &path,
+        &encode_containers(&session.saved_containers()).unwrap(),
+    )
+    .unwrap();
+    let mut reopened = Session::new(|_| false);
+    reopened.restore(read_containers(&path), None);
+    let bypassed = PluginState {
+        bypass: true,
+        ..effect("Reverb")
+    };
+    assert_eq!(reopened.patch(1).effects, [bypassed, effect("Delay")]);
+}
+
+#[test]
 fn a_missing_or_foreign_file_reads_as_nothing() {
     let dir = scratch("workspace-foreign");
     assert_eq!(read_containers(&containers_path(&dir)), None);

@@ -2,7 +2,7 @@
 //! in their own order. A row is auditioned, pinned, moved among the pins, or becomes the
 //! selected container's Loop.
 use super::{
-    DIVISION, Sent, Session,
+    DIVISION, Sent, Session, arpeggio,
     dock::{self, Pane},
     phrase,
     play::{matches, window_key},
@@ -22,8 +22,6 @@ mod rows;
 use pins::{move_pin, pin};
 use playback::{Playing, audition, stop};
 pub(super) use playback::{advance, auditioning, title};
-
-pub(super) const TITLE: &str = "History";
 
 /// One entry of a day file.
 pub(super) struct Row {

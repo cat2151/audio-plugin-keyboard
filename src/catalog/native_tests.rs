@@ -5,14 +5,13 @@ use crate::{
     instrument_macros::Instrument,
     keyboard::macros::rows,
     native_test::native,
-    plugin_module::open_chain,
     sound_test::{RATE, peak, render, render_after, similarity, surge_factory},
 };
 use rand::{SeedableRng, rngs::StdRng};
 
 /// Note On 60 for one second, played by `settings`.
 fn sound(settings: &Settings) -> Vec<[f32; 2]> {
-    let chain = open_chain(RATE, settings).unwrap();
+    let chain = Chain::open(RATE, settings).unwrap();
     render(&chain)
 }
 
@@ -31,8 +30,8 @@ fn two_random_patches_sound_different() {
         println!("{} installed patches", loaded.candidates.len());
         let mut rng = StdRng::seed_from_u64(2);
         // Two presses of F2.
-        let first = choose(&loaded.candidates, &mut rng).unwrap();
-        let second = choose(&loaded.candidates, &mut rng).unwrap();
+        let first = choose(&loaded.candidates, Choice::All, None, &mut rng).unwrap();
+        let second = choose(&loaded.candidates, Choice::All, None, &mut rng).unwrap();
         assert_ne!(first.display, second.display);
         let a = sound(&instrument(first.prepare().unwrap()));
         let b = sound(&instrument(second.prepare().unwrap()));
@@ -242,10 +241,12 @@ fn f2_plays_the_built_in_factory_patches() {
                 .filter(|c| c.plugin_id == id && c.path.starts_with(&c.bundle_path))
                 .cloned()
                 .collect();
-            let chosen = choose(&of_plugin, &mut rng).expect(id).clone();
+            let chosen = choose(&of_plugin, Choice::All, None, &mut rng)
+                .expect(id)
+                .clone();
             let display = chosen.display.clone();
             let (done, prepared) = mpsc::channel();
-            let preparing = Preparing::start(0, chosen, move || done.send(()).unwrap());
+            let preparing = Preparing::start(chosen, move || done.send(()).unwrap());
             prepared.recv().unwrap();
             let slot = preparing.poll().expect("prepared").unwrap();
             let reference = slot.reference.as_ref().unwrap();
@@ -256,9 +257,7 @@ fn f2_plays_the_built_in_factory_patches() {
             assert!(file.is_file(), "{}", file.display());
 
             let mut session = Session::new(|_| false);
-            let target = Open::Patch {
-                track: preparing.container,
-            };
+            let target = Open::Patch { track: 0 };
             let (container, patch) = session.chosen(target, slot).unwrap();
             session.set_patch(container, patch);
             let patch = session.patch(container);
@@ -279,7 +278,7 @@ fn closing_a_built_in_factory_patch_keeps_the_process_alive() {
             let patch = (loaded.candidates.iter())
                 .find(|c| c.plugin_id == id)
                 .expect(id);
-            drop(open_chain(RATE, &instrument(patch.prepare().unwrap())).unwrap());
+            drop(Chain::open(RATE, &instrument(patch.prepare().unwrap())).unwrap());
             // A thread the plugin left behind runs into its unloaded code within this time.
             std::thread::sleep(std::time::Duration::from_secs(2));
             println!("{id}: closed");
@@ -304,4 +303,85 @@ fn altitude_macros_move_the_sound() {
         assert!(same > 0.9, "the same Macros sound different: {same}");
         assert!(moved < 0.8, "the Macros left the sound alike: {moved}");
     });
+}
+
+/// How long F2 waits on each plugin: the worker's preparation, then on the UI thread a new
+/// chain, or the state read into a chain already open.
+#[test]
+#[ignore = "measures every installed instrument of cmrt's patch catalog"]
+fn opening_and_reloading_times_of_every_plugin() {
+    use std::time::Instant;
+    native(|| {
+        let loaded = load().unwrap();
+        let mut rng = StdRng::seed_from_u64(4);
+        for id in plugins(&loaded.candidates) {
+            let of_plugin: Vec<_> = (loaded.candidates.iter())
+                .filter(|c| c.plugin_id == id)
+                .cloned()
+                .collect();
+            let mut kept = None;
+            for turn in 0..2 {
+                let patch = choose(&of_plugin, Choice::All, None, &mut rng).unwrap();
+                let at = Instant::now();
+                let slot = match patch.prepare() {
+                    Ok(slot) => slot,
+                    Err(error) => {
+                        println!("{id}: {error}");
+                        continue;
+                    }
+                };
+                let prepared = at.elapsed();
+                let settings = instrument(slot);
+                let at = Instant::now();
+                let chain = Chain::open(RATE, &settings);
+                let opened = at.elapsed();
+                let Ok(chain) = chain else {
+                    println!("{id}: cannot open");
+                    continue;
+                };
+                let at = Instant::now();
+                let chain = chain.reload(RATE, &settings).unwrap();
+                println!(
+                    "{id} ({} patches) #{turn}: prepare {prepared:.0?}, open {opened:.0?}, reload {:.0?}",
+                    of_plugin.len(),
+                    at.elapsed()
+                );
+                kept = Some(chain);
+            }
+            drop(kept);
+        }
+    });
+}
+
+/// The catalog, for the native tests of other modules.
+pub(crate) fn loaded() -> Loaded {
+    load().unwrap()
+}
+
+#[test]
+#[ignore = "requires cmrt's patch catalog"]
+fn the_chord_role_leaves_out_basses_leads_and_drums() {
+    let at = std::time::Instant::now();
+    let loaded = loaded();
+    println!("read in {:.0?}", at.elapsed());
+    let mut all = loaded.candidates.clone();
+    let at = std::time::Instant::now();
+    classify(&mut all);
+    println!("{} patches classified in {:.0?}", all.len(), at.elapsed());
+    for id in &loaded.plugins {
+        let of_plugin = all.iter().filter(|c| c.plugin_id == *id);
+        let (chords, others): (Vec<_>, Vec<_>) =
+            of_plugin.partition(|c| c.role == PatchRole::Chord);
+        let some: Vec<_> = chords.iter().take(4).map(|c| &c.display).collect();
+        println!(
+            "{id}: {} chord, {} other {some:?}",
+            chords.len(),
+            others.len()
+        );
+    }
+    let mut rng = StdRng::seed_from_u64(5);
+    for _ in 0..200 {
+        let chosen = choose(&all, Choice::Chord, None, &mut rng).unwrap();
+        assert_eq!(chosen.role, PatchRole::Chord);
+    }
 }

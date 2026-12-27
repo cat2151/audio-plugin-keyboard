@@ -1,0 +1,59 @@
+# The layout presets, in the order the list shows them. An exe inside this repository
+# reads this file once, so a change needs only a restart, not a build.
+#
+# Each [[preset]] is a name and a layout in the form of layout-auto.toml
+# (%LOCALAPPDATA%\audio-plugin-keyboard\): copy the text of that file here, with
+# [root] as [preset.root], [[window]] as [[preset.window]] and so on. With
+# [preset.main] the main window moves there; without it, the main window stays where
+# it is and takes the size the panes need.
+#
+# The views: keyboard (required), settings, piano, history, oscilloscope, lissajous,
+# spectrum, chain (the instrument and its effects), arpeggio (Simple only).
+
+[[preset]]
+name = "音源と鍵盤"
+[preset.root]
+column = [{ height = 128, view = "chain" }, { height = 336, view = "keyboard" }]
+
+[[preset]]
+name = "鍵盤だけ"
+[preset.root]
+view = "keyboard"
+
+[[preset]]
+name = "鍵盤と Piano"
+[preset.root]
+column = [
+    { height = 128, view = "chain" },
+    { height = 336, view = "keyboard" },
+    { height = 172, view = "piano" },
+]
+
+[[preset]]
+name = "鍵盤と設定"
+[preset.root]
+row = [
+    { width = 3, column = [{ height = 128, view = "chain" }, { height = 336, view = "keyboard" }] },
+    { width = 2, view = "settings" },
+]
+
+[[preset]]
+name = "録音（鍵盤・Piano・History）"
+[preset.root]
+row = [
+    { width = 3, column = [
+        { height = 128, view = "chain" },
+        { height = 336, view = "keyboard" },
+        { height = 172, view = "piano" },
+    ] },
+    { width = 2, view = "history" },
+]
+
+[[preset]]
+name = "波形を見る"
+[preset.root]
+row = [
+    # As high as the column beside it.
+    { width = 3, column = [{ height = 128, view = "chain" }, { height = 845, view = "keyboard" }] },
+    { width = 2, column = [{ view = "oscilloscope" }, { view = "lissajous" }, { view = "spectrum" }] },
+]

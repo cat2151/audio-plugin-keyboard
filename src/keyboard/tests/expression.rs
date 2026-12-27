@@ -1,5 +1,4 @@
-//! Velocity, modulation and help, keyed and clicked headless.
-use super::super::view::View;
+//! Velocity and modulation, keyed and clicked headless.
 use super::*;
 use crate::{
     engine::keys::{Keys, cc1},
@@ -39,7 +38,7 @@ fn velocity_100_plays_every_press_at_100() {
     let (ctx, mut s) = open();
     // From 80-127 to the first choice.
     run(&ctx, &mut s, ctrl(Key::V), true);
-    assert_eq!(s.settings().velocity, Velocity::V100);
+    assert_eq!(s.settings().velocity, Velocity::Fixed(100));
     for _ in 0..3 {
         run(&ctx, &mut s, tap(Key::Z, Modifiers::NONE).to_vec(), true);
         assert_eq!(words(&mut s), [word(60, 100), word(60, 0)]);
@@ -106,13 +105,15 @@ fn the_cc1_sweep_waits_at_its_start_until_the_keys_are_recorded() {
         [cc1(0)]
     );
     // A key starts a phrase, and the sweep with it.
+    let started = Instant::now();
     run(&ctx, &mut s, vec![press(Key::Z)], true);
     assert!(s.sweep.is_some());
     rewind(&mut s, ms(1000));
     run(&ctx, &mut s, vec![release(Key::Z)], true);
     // A second up the sweep, plus the milliseconds the frames really took.
     let up = s.cc1(s.clock.elapsed()).unwrap();
-    assert!((63..=66).contains(&up), "{up}");
+    let late = (started.elapsed().as_secs_f32() * 64.0).ceil() as u8;
+    assert!((63..=64 + late).contains(&up), "{up}, {late} late");
     // Silence ends the phrase, and the sweep waits at its start again.
     rewind(&mut s, ms(1000));
     run(&ctx, &mut s, vec![], true);
@@ -170,122 +171,208 @@ fn clicking_vel_lists_the_four_velocities_and_mod_shows_the_cc1() {
     let output = run(&ctx, &mut s, vec![], true);
     let shown = texts(&output);
     assert!(shown.iter().any(|(t, _)| t == "mod 127"), "{shown:?}");
-    let (_, vel) = shown.iter().find(|(t, _)| t == "vel   -").unwrap();
-    run(&ctx, &mut s, pointer(vel.center(), Some(true)), true);
-    run(&ctx, &mut s, pointer(vel.center(), Some(false)), true);
-    let output = run(&ctx, &mut s, vec![], true);
-    let listed: Vec<String> = texts(&output).into_iter().map(|(t, _)| t).collect();
+    let (_, vel) = shown.iter().find(|(t, _)| t == "vel 80-127").unwrap();
+    let listed = click(&ctx, &mut s, vel.center());
+    let listed: Vec<String> = listed.into_iter().map(|(t, _)| t).collect();
     for label in Velocity::ALL.map(Velocity::label) {
         assert_eq!(
-            listed.iter().filter(|t| *t == label).count(),
+            listed.iter().filter(|t| **t == label).count(),
             1,
             "{label} in {listed:?}"
         );
     }
 }
 
+/// Clicks at `at`; returns the texts drawn the frame after.
+fn click(ctx: &egui::Context, s: &mut Session, at: egui::Pos2) -> Vec<(String, egui::Rect)> {
+    run(ctx, s, pointer(at, Some(true)), true);
+    run(ctx, s, pointer(at, Some(false)), true);
+    texts(&run(ctx, s, vec![], true))
+}
+
+/// Where `text` is drawn, the frame after `shown`.
+fn at(shown: &[(String, egui::Rect)], text: &str) -> egui::Pos2 {
+    let found = shown.iter().find(|(t, _)| t == text);
+    found
+        .unwrap_or_else(|| panic!("{text} not in {shown:?}"))
+        .1
+        .center()
+}
+
+/// The velocity of the Note On `z` sends.
+fn z_velocity(ctx: &egui::Context, s: &mut Session) -> u8 {
+    run(ctx, s, tap(Key::Z, Modifiers::NONE).to_vec(), true);
+    let sent = words(s);
+    assert_eq!(sent.len(), 2, "{sent:x?}");
+    (sent[0] & 0x7f) as u8
+}
+
 #[test]
-fn f1_and_question_mark_open_the_help_without_sounding() {
+fn choosing_40_100_in_the_list_shows_it_at_once_and_the_next_press_plays_40() {
     let (ctx, mut s) = open();
-    assert!(!s.help.open);
-    run(&ctx, &mut s, tap(Key::F1, Modifiers::NONE).to_vec(), true);
-    assert!(s.help.open);
-    s.help.open = false;
-    // `?` comes as Shift and the slash key, a pad's.
-    let question = |pressed| egui::Event::Key {
-        key: Key::Questionmark,
-        physical_key: Some(Key::Slash),
-        pressed,
-        repeat: false,
-        modifiers: Modifiers::SHIFT,
-    };
-    run(&ctx, &mut s, vec![question(true), question(false)], true);
-    assert!(s.help.open);
-    assert!(words(&mut s).is_empty());
-}
-
-/// The texts the help body draws in `view`.
-fn help_texts(view: View) -> Vec<String> {
-    let ctx = egui::Context::default();
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        egui::CentralPanel::default().show(ui, |ui| super::super::help::body(ui, view));
-    });
-    output.textures_delta.clear();
-    texts(&output).into_iter().map(|(t, _)| t).collect()
+    let shown = texts(&run(&ctx, &mut s, vec![], true));
+    // The setting, before any press.
+    let listed = click(&ctx, &mut s, at(&shown, "vel 80-127"));
+    let shown = click(&ctx, &mut s, at(&listed, "40-100"));
+    assert!(shown.iter().any(|(t, _)| t == "vel 40-100"), "{shown:?}");
+    assert_eq!(s.settings().velocity, Velocity::Range40To100);
+    assert_eq!(z_velocity(&ctx, &mut s), 40);
 }
 
 #[test]
-fn the_help_lists_this_apps_keys_only() {
-    let listed = help_texts(View::Full);
-    for shown in ["Ctrl+V", "Velocity", "Ctrl+W", "Modulation", "History"] {
-        assert!(listed.iter().any(|t| t == shown), "{shown} in {listed:?}");
-    }
-    // The editor's song and Capture keys are not this app's.
-    for gone in ["pattern化", "履歴を全削除", "Ctrl+Shift+Delete", "Capture"] {
-        assert!(!listed.iter().any(|t| t == gone), "{gone} in {listed:?}");
-    }
-}
-
-/// The texts of the keyboard's section, before the settings heading; History also has Space.
-fn keyboard_help(view: View) -> Vec<String> {
-    let mut texts = help_texts(view);
-    let row = texts.iter().position(|t| t == "項目選択").unwrap();
-    let heading = texts[..row].iter().rposition(|t| t == "設定").unwrap();
-    texts.truncate(heading);
-    texts
+fn choosing_the_current_velocity_closes_the_list_and_keeps_the_sweep() {
+    let (ctx, mut s) = open();
+    let shown = texts(&run(&ctx, &mut s, vec![], true));
+    let listed = click(&ctx, &mut s, at(&shown, "vel 80-127"));
+    let shown = click(&ctx, &mut s, at(&listed, "80-127"));
+    assert!(!shown.iter().any(|(t, _)| t == "40-100"), "{shown:?}");
+    assert!(shown.iter().any(|(t, _)| t == "vel 80-127"), "{shown:?}");
+    assert_eq!(s.settings().velocity, Velocity::Range80To127);
+    assert_eq!(z_velocity(&ctx, &mut s), 80);
 }
 
 #[test]
-fn the_help_lists_only_the_keys_that_work_in_the_view() {
-    let simple = keyboard_help(View::Simple);
-    let full = keyboard_help(View::Full);
-    for key in [
-        "Space",
-        "Shift+Space",
-        "Ctrl+E",
-        "← → / Ctrl+P",
-        "Ctrl+W",
-        "Shift+Esc",
-    ] {
-        assert!(!simple.iter().any(|t| t == key), "{key} in {simple:?}");
-        assert!(full.iter().any(|t| t == key), "{key} not in {full:?}");
+fn presses_up_the_sweep_keep_the_setting_on_vel() {
+    let (ctx, mut s) = open();
+    let mut played = vec![];
+    for _ in 0..3 {
+        played.push(z_velocity(&ctx, &mut s));
     }
-    assert!(simple.iter().any(|t| t == "F3"), "F3 not in {simple:?}");
-    assert!(!full.iter().any(|t| t == "F3"), "F3 in {full:?}");
-    for (texts, key, other) in [(&simple, "Space / F2", "F2"), (&full, "F2", "Space / F2")] {
-        let at = texts.iter().position(|t| t == key);
-        let at = at.unwrap_or_else(|| panic!("{key} not in {texts:?}"));
-        assert_eq!(texts[at + 1], "Random patch");
-        assert!(!texts.iter().any(|t| t == other), "{other} in {texts:?}");
-    }
-    for key in ["Ctrl+T", "Ctrl+Shift+P"] {
-        assert!(simple.iter().any(|t| t == key), "{key} not in {simple:?}");
-        assert!(full.iter().any(|t| t == key), "{key} not in {full:?}");
-    }
-    // The settings and History sections are the same in both views.
-    let rest = |view| {
-        let mut texts = help_texts(view);
-        texts.drain(..keyboard_help(view).len());
+    assert_eq!(played, [80, 86, 93]);
+    let shown = texts(&run(&ctx, &mut s, vec![], true));
+    assert!(shown.iter().any(|(t, _)| t == "vel 80-127"), "{shown:?}");
+    assert!(!shown.iter().any(|(t, _)| t.contains("93")), "{shown:?}");
+}
+
+/// The velocity bar drawn in `output`, behind its `vel` text.
+pub(super) fn velocity_bar(output: &egui::FullOutput) -> egui::Rect {
+    let shown = texts(output);
+    let (_, text) = (shown.iter())
+        .find(|(t, _)| t.starts_with("vel "))
+        .unwrap_or_else(|| panic!("no vel in {shown:?}"));
+    (output.shapes.iter())
+        .find_map(|c| match &c.shape {
+            egui::Shape::Rect(r)
+                if r.rect.size() == egui::vec2(120.0, 18.0) && r.rect.contains(text.center()) =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no bar behind {text:?}"))
+}
+
+/// The x of each vertical line drawn across `bar` in `output`.
+pub(super) fn bar_lines(output: &egui::FullOutput, bar: egui::Rect) -> Vec<f32> {
+    (output.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::LineSegment { points: [a, b], .. }
+                if a.x == b.x && a.y == bar.min.y && b.y == bar.max.y =>
+            {
+                Some(a.x)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Where velocity `v` sits on `bar`: its left edge is 1, its right edge 127.
+pub(super) fn bar_x(bar: egui::Rect, v: u8) -> f32 {
+    bar.min.x + bar.width() * f32::from(v - 1) / 126.0
+}
+
+/// Presses at `from`, drags to `to` and releases there; returns the texts drawn while held.
+fn drag(
+    ctx: &egui::Context,
+    s: &mut Session,
+    from: egui::Pos2,
+    to: egui::Pos2,
+) -> Vec<(String, egui::Rect)> {
+    run(ctx, s, pointer(from, Some(true)), true);
+    run(ctx, s, vec![egui::Event::PointerMoved(to)], true);
+    let held = texts(&run(ctx, s, vec![egui::Event::PointerMoved(to)], true));
+    run(ctx, s, pointer(to, Some(false)), true);
+    held
+}
+
+#[test]
+fn dragging_the_velocity_bar_plays_the_next_press_at_that_velocity() {
+    let (ctx, mut s) = open();
+    let bar = velocity_bar(&run(&ctx, &mut s, vec![], true));
+    // 24 of 120 points right of the middle: 1 + 84 / 120 * 126.
+    let held = drag(
+        &ctx,
+        &mut s,
+        bar.center(),
+        bar.center() + egui::vec2(24.0, 0.0),
+    );
+    assert!(held.iter().any(|(t, _)| t == "vel 89"), "{held:?}");
+    assert_eq!(s.settings().velocity, Velocity::Fixed(89));
+    let shown = texts(&run(&ctx, &mut s, vec![], true));
+    assert!(
+        !shown.iter().any(|(t, _)| t == "40-100"),
+        "a drag lists nothing"
+    );
+    assert_eq!(z_velocity(&ctx, &mut s), 89);
+    assert_eq!(z_velocity(&ctx, &mut s), 89);
+    // Past either end, that end's velocity.
+    let far = egui::vec2(400.0, 0.0);
+    drag(&ctx, &mut s, bar.center(), bar.center() - far);
+    assert_eq!(s.settings().velocity, Velocity::Fixed(1));
+    drag(&ctx, &mut s, bar.center(), bar.center() + far);
+    assert_eq!(s.settings().velocity, Velocity::Fixed(127));
+    assert_eq!(z_velocity(&ctx, &mut s), 127);
+}
+
+#[test]
+fn a_click_on_the_velocity_bar_lists_the_choices_and_keeps_the_velocity() {
+    let (ctx, mut s) = open();
+    let bar = velocity_bar(&run(&ctx, &mut s, vec![], true));
+    let listed = click(&ctx, &mut s, bar.center());
+    assert_eq!(s.settings().velocity, Velocity::Range80To127);
+    let shown = click(&ctx, &mut s, at(&listed, "40-100"));
+    assert!(shown.iter().any(|(t, _)| t == "vel 40-100"), "{shown:?}");
+    assert_eq!(z_velocity(&ctx, &mut s), 40);
+}
+
+#[test]
+fn hovering_the_velocity_bar_shows_its_name_and_keys() {
+    let (ctx, mut s) = open();
+    let bar = velocity_bar(&run(&ctx, &mut s, vec![], true));
+    run(&ctx, &mut s, pointer(bar.center(), None), true);
+    let shown = (0..120).any(|_| {
+        let texts = texts(&run(&ctx, &mut s, vec![], true));
         texts
-    };
-    assert_eq!(rest(View::Simple), rest(View::Full));
+            .iter()
+            .any(|(t, _)| t == "Velocity  Ctrl+V / Ctrl+Shift+V")
+    });
+    assert!(shown);
 }
 
 #[test]
-fn f3_does_nothing_on_the_keyboard() {
+fn a_line_on_the_velocity_bar_marks_the_last_velocity_played() {
     let (ctx, mut s) = open();
-    s.take_sent();
-    let rects = |output: &egui::FullOutput| {
-        (output.shapes.iter())
-            .filter(|c| matches!(c.shape, egui::Shape::Rect(_)))
-            .count()
-    };
-    let before = rects(&run(&ctx, &mut s, vec![], true));
-    for event in tap(Key::F3, Modifiers::NONE) {
-        let drawn = rects(&run(&ctx, &mut s, vec![event], true));
-        assert_eq!(drawn, before);
-        assert!(s.take_sent().is_empty());
+    let output = run(&ctx, &mut s, vec![], true);
+    let bar = velocity_bar(&output);
+    assert!(bar_lines(&output, bar).is_empty(), "nothing played yet");
+    for played in [80, 86] {
+        assert_eq!(z_velocity(&ctx, &mut s), played);
+        let output = run(&ctx, &mut s, vec![], true);
+        assert_eq!(bar_lines(&output, bar), [bar_x(bar, played)]);
     }
-    assert!(!s.help.open);
-    assert!(s.take_browse().is_none());
+}
+
+#[test]
+fn the_simple_view_shows_the_velocity_bar_inside_the_window() {
+    let (ctx, mut s) = open_simple();
+    let output = run(&ctx, &mut s, vec![], true);
+    let bar = velocity_bar(&output);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, window_size(&ctx));
+    assert!(window.contains_rect(bar), "{bar:?} out of {window:?}");
+    // Nothing else on the top row overlaps it.
+    let shown = texts(&output);
+    let row: Vec<_> = (shown.iter())
+        .filter(|(t, r)| !t.starts_with("vel ") && r.intersects(bar))
+        .collect();
+    assert!(row.is_empty(), "{row:?} over {bar:?}");
 }

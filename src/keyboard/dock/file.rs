@@ -1,8 +1,9 @@
 //! `layout-auto.toml` as text: the main tree in `[root]` and each OS window's tree in a
 //! `[[window]]`, in the `row`/`column`/`tabs`/`view` form of repl-plugin-player's
 //! `layout-auto.toml`, with the windows' places and the folded groups in `folded_tabs`.
-//! A pane the text leaves out is closed; a text without a tree has the keyboard alone.
+//! A pane the text leaves out is closed; a text without a tree has the default layout.
 use super::{Layout, Pane, float::Float, geometry};
+use crate::i18n::{render, t};
 use eframe::egui;
 use egui_tiles::{LinearDir, TileId, Tiles, Tree};
 
@@ -10,7 +11,7 @@ mod write;
 pub(super) use write::write;
 
 /// The view name of each pane.
-const VIEWS: [(&str, Pane); 7] = [
+const VIEWS: [(&str, Pane); 9] = [
     ("keyboard", Pane::Keyboard),
     ("settings", Pane::Settings),
     ("piano", Pane::Piano),
@@ -18,6 +19,8 @@ const VIEWS: [(&str, Pane); 7] = [
     ("oscilloscope", Pane::Oscilloscope),
     ("lissajous", Pane::Lissajous),
     ("spectrum", Pane::Spectrum),
+    ("chain", Pane::Chain),
+    ("arpeggio", Pane::Arpeggio),
 ];
 const FOLDED: &str = "folded_tabs";
 /// The keys of a window's place: the outer position and the inner size.
@@ -33,20 +36,27 @@ fn view_name(pane: Pane) -> &'static str {
         .map_or("", |(n, _)| n)
 }
 
-fn misplaced(key: &str) -> String {
-    format!("{key} はここに書けません")
+pub(super) fn misplaced(key: &str) -> String {
+    render("layout_misplaced", &[("key", key.into())])
 }
 
 fn node_error() -> String {
-    format!(
-        "各項目には {} のどれか1つを書いてください",
-        KINDS.join("・")
-    )
+    let kinds = KINDS.join(t("layout_separator"));
+    render("layout_node", &[("kinds", kinds)])
+}
+
+/// The error of the view `name`, with `key` saying what is wrong with it.
+fn view_error(key: &str, name: &str) -> String {
+    render(key, &[("name", name.into())])
 }
 
 /// The layout the text describes.
 pub(super) fn read(text: &str) -> Result<Layout, String> {
-    let mut root: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
+    read_table(toml::from_str(text).map_err(|e| e.to_string())?)
+}
+
+/// The layout the parsed text describes.
+pub(super) fn read_table(mut root: toml::Table) -> Result<Layout, String> {
     let folded = root.remove(FOLDED);
     let main = match root.remove("main") {
         None => None,
@@ -87,10 +97,8 @@ pub(super) fn read(text: &str) -> Result<Layout, String> {
             }
         }
         if !seen.contains(&Pane::Keyboard) {
-            return Err(format!(
-                "view \"{}\" がありません",
-                view_name(Pane::Keyboard)
-            ));
+            let keyboard = view_name(Pane::Keyboard);
+            return Err(view_error("layout_no_keyboard", keyboard));
         }
     } else if let Some(key) = root.keys().next() {
         return Err(misplaced(key));
@@ -139,10 +147,7 @@ fn rect(window: &toml::Table) -> Result<Option<egui::Rect>, String> {
         [x, y, width, height] if width > 0.0 && height > 0.0 => Ok(Some(
             egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(width, height)),
         )),
-        _ => Err(
-            "[[window]]・[main] の x・y・width・height は4つとも数で書いてください（width・height は 0 より大きく）"
-                .into(),
-        ),
+        _ => Err(t("layout_place").into()),
     }
 }
 
@@ -176,10 +181,10 @@ fn build(
     if kind == "view" {
         let name = value.as_str().unwrap_or("");
         let Some(&(_, pane)) = VIEWS.iter().find(|(view, _)| *view == name) else {
-            return Err(format!("view \"{name}\" はありません"));
+            return Err(view_error("layout_unknown_view", name));
         };
         if seen.contains(&pane) {
-            return Err(format!("view \"{name}\" が2か所にあります"));
+            return Err(view_error("layout_view_twice", name));
         }
         seen.push(pane);
         let pane = tiles.insert_pane(pane);

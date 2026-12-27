@@ -4,12 +4,13 @@ use crate::keyboard::{dock::TAB_BAR, piano};
 /// The `=` pad, at the right end of the widest row.
 const EQUALS: Pad = Pad::Row { row: 3, column: 12 };
 
-/// A session past its first frame in a window whose keyboard pane is `pane`.
+/// A session past its first frame in a window of the keyboard alone, whose pane is `pane`.
 fn open_in(pane: egui::Vec2) -> (egui::Context, Session) {
     let ctx = egui::Context::default();
     let size = pane + egui::vec2(0.0, TAB_BAR);
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("test-window-size"), size));
     let mut s = Session::new(|_| false);
+    crate::keyboard::dock::close(&mut s, Pane::Chain);
     run(&ctx, &mut s, vec![], true);
     (ctx, s)
 }

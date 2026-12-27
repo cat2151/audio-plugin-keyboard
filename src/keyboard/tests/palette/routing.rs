@@ -44,7 +44,7 @@ fn keys_moved_off_the_opened_pane_before_its_keys_reopen_instead() {
     );
     run(&ctx, &mut s, vec![], true);
     assert_eq!(s.dock.focused(), Some(Pane::History));
-    s.dock.step(false);
+    s.dock.step(true);
     assert_eq!(s.dock.focused(), Some(Pane::Keyboard));
     run(&ctx, &mut s, vec![], true);
     assert!(is_open(&ctx));
@@ -122,14 +122,16 @@ fn the_help_window_does_not_block_the_main_palette() {
     assert!(is_open(&ctx));
 }
 
-/// The keyboard with the piano beside it, both folded.
+/// The default layout with the piano, every group folded.
 fn all_folded(ctx: &egui::Context, s: &mut Session) {
     run(ctx, s, tap(Key::Period, Modifiers::CTRL).to_vec(), true);
     run(ctx, s, vec![], true);
     run(ctx, s, tap(Key::F6, Modifiers::NONE).to_vec(), true);
     assert_eq!(s.dock.focused(), Some(Pane::Piano));
-    run(ctx, s, tap(Key::F6, Modifiers::CTRL).to_vec(), true);
-    assert_eq!(s.dock.focused(), Some(Pane::Keyboard));
+    for next in [Pane::Chain, Pane::Keyboard] {
+        run(ctx, s, tap(Key::F6, Modifiers::CTRL).to_vec(), true);
+        assert_eq!(s.dock.focused(), Some(next));
+    }
     s.dock.fold_focused();
     assert_eq!(s.dock.focused(), None);
 }

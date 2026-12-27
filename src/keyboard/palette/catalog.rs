@@ -1,6 +1,6 @@
 //! The candidates of each pane: the keys that run them and when they cannot run.
 use super::super::{
-    Session,
+    Session, arpeggio,
     dock::{Host, Pane},
     history_window, play,
     setup::{self, Item},
@@ -8,6 +8,7 @@ use super::super::{
 use crate::command_palette::Command;
 use eframe::egui::{Key, Modifiers};
 
+mod effects;
 mod history;
 mod settings;
 mod shared;
@@ -23,25 +24,24 @@ pub(super) fn ctrl_shift() -> Modifiers {
 /// One candidate with one key.
 pub(super) fn one(
     id: &'static str,
-    label: &'static str,
-    japanese: &'static str,
+    name: &'static str,
     words: &'static str,
     shortcut: &'static str,
     key: (Key, Modifiers),
     enabled: bool,
 ) -> Command {
-    Command::new(id, label, japanese, words, shortcut, &[key], enabled)
+    Command::new(id, name, words, shortcut, &[key], enabled)
 }
 
-/// The keyboard's and the piano's own keys: recording, the octave or kit rows, the container.
+/// The keyboard's and the piano's own keys: recording, the octave or kit rows, the container,
+/// and those of the effects.
 fn pads(s: &Session) -> Vec<Command> {
     let armed = s.armed();
     let kit = s.sound().kit.is_some();
-    vec![
+    let playing = vec![
         one(
             "record",
-            "Record",
-            "録音開始",
+            "cmd_record",
             "録音 rec",
             "Space",
             (Key::Space, NONE),
@@ -49,8 +49,7 @@ fn pads(s: &Session) -> Vec<Command> {
         ),
         one(
             "stop-recording",
-            "Stop recording",
-            "録音停止・確定",
+            "cmd_stop_recording",
             "録音 停止 確定 stop",
             "Shift+Space / Esc",
             (Key::Space, SHIFT),
@@ -58,17 +57,23 @@ fn pads(s: &Session) -> Vec<Command> {
         ),
         one(
             "discard-take",
-            "Discard take",
-            "録音破棄",
+            "cmd_discard_take",
             "録音 破棄 取り消し",
             "Shift+Esc",
             (Key::Escape, SHIFT),
             armed,
         ),
         one(
+            "stop-arpeggio",
+            "cmd_stop_arpeggio",
+            "アルペジオ 停止 arpeggio hold",
+            "Esc",
+            (Key::Escape, NONE),
+            arpeggio::holds(s),
+        ),
+        one(
             "octave-up",
-            "Octave up",
-            "音域を上げる",
+            "cmd_octave_up",
             "音域 オクターブ octave",
             "↑",
             (Key::ArrowUp, NONE),
@@ -76,8 +81,7 @@ fn pads(s: &Session) -> Vec<Command> {
         ),
         one(
             "octave-down",
-            "Octave down",
-            "音域を下げる",
+            "cmd_octave_down",
             "音域 オクターブ octave",
             "↓",
             (Key::ArrowDown, NONE),
@@ -85,8 +89,7 @@ fn pads(s: &Session) -> Vec<Command> {
         ),
         one(
             "kit-page-up",
-            "Next kit rows",
-            "kit の次の行へ",
+            "cmd_kit_page_up",
             "kit ページ 行",
             "↑",
             (Key::ArrowUp, NONE),
@@ -94,8 +97,7 @@ fn pads(s: &Session) -> Vec<Command> {
         ),
         one(
             "kit-page-down",
-            "Previous kit rows",
-            "kit の前の行へ",
+            "cmd_kit_page_down",
             "kit ページ 行",
             "↓",
             (Key::ArrowDown, NONE),
@@ -103,26 +105,36 @@ fn pads(s: &Session) -> Vec<Command> {
         ),
         one(
             "previous-container",
-            "Previous container",
-            "前の container へ",
+            "cmd_previous_container",
             "container 切り替え",
             "←",
             (Key::ArrowLeft, NONE),
             setup::enabled(s, Item::Sound),
         ),
-    ]
+    ];
+    let playing = playing.into_iter().map(|c| {
+        if s.effect_keys.held() {
+            // The row of effects would take the key.
+            c.after((Key::Escape, NONE))
+        } else {
+            c
+        }
+    });
+    playing.chain(effects::commands(s)).collect()
 }
 
-/// The name a pane's candidates show.
+/// The catalog key of the name a pane's candidates show.
 pub(super) fn name(pane: Pane) -> &'static str {
     match pane {
-        Pane::Keyboard => "Keyboard",
-        Pane::Settings => "Settings",
-        Pane::Piano => "Piano",
-        Pane::History => "History",
-        Pane::Oscilloscope => "Oscilloscope",
-        Pane::Lissajous => "Lissajous",
-        Pane::Spectrum => "Spectrum",
+        Pane::Keyboard => crate::command_palette::KEYBOARD,
+        Pane::Settings => "palette_settings",
+        Pane::Piano => "palette_piano",
+        Pane::History => "palette_history",
+        Pane::Oscilloscope => "palette_oscilloscope",
+        Pane::Lissajous => "palette_lissajous",
+        Pane::Spectrum => "palette_spectrum",
+        Pane::Chain => "palette_chain",
+        Pane::Arpeggio => "palette_arpeggio",
     }
 }
 
@@ -136,9 +148,13 @@ fn container(s: &Session) -> String {
 pub(super) fn target(s: &Session, pane: Pane) -> String {
     let container = container(s);
     match pane {
-        Pane::Keyboard | Pane::Piano | Pane::Oscilloscope | Pane::Lissajous | Pane::Spectrum => {
-            container
-        }
+        Pane::Keyboard
+        | Pane::Piano
+        | Pane::Oscilloscope
+        | Pane::Lissajous
+        | Pane::Spectrum
+        | Pane::Chain
+        | Pane::Arpeggio => container,
         Pane::Settings => format!("{container}, {:?}", s.item),
         Pane::History => match history_window::selected_row(s) {
             Some((date, number)) => format!("{container}, {date} #{number}"),
@@ -160,9 +176,13 @@ pub(super) fn unopened_target(s: &Session, pane: Pane) -> String {
 /// shares, then the pane's own.
 pub(super) fn of(s: &Session, host: Host, pane: Pane) -> (Vec<Command>, Vec<Command>) {
     let own = match pane {
-        Pane::Keyboard | Pane::Piano | Pane::Oscilloscope | Pane::Lissajous | Pane::Spectrum => {
-            pads(s)
-        }
+        Pane::Keyboard
+        | Pane::Piano
+        | Pane::Oscilloscope
+        | Pane::Lissajous
+        | Pane::Spectrum
+        | Pane::Arpeggio => pads(s),
+        Pane::Chain => pads(s).into_iter().chain([effects::close()]).collect(),
         Pane::Settings => settings::commands(s),
         Pane::History => history::commands(s),
     };

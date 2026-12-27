@@ -9,6 +9,7 @@ fn candidate(display: &str, bundle: &Path, path: &Path) -> Candidate {
         display: display.into(),
         normalized_display: display.into(),
         selector_category: None,
+        role: PatchRole::Etc,
         path: path.into(),
         bundle_path: bundle.into(),
     }
@@ -39,7 +40,7 @@ fn every_candidate_of_one_plugin_is_chosen_about_equally_often() {
     let mut rng = StdRng::seed_from_u64(12);
     let mut counts = [0usize; 4];
     for _ in 0..1000 {
-        let chosen = choose(&all, &mut rng).unwrap();
+        let chosen = choose(&all, Choice::All, None, &mut rng).unwrap();
         counts[all
             .iter()
             .position(|c| c.display == chosen.display)
@@ -66,7 +67,7 @@ fn every_plugin_is_chosen_about_equally_often_whatever_its_patch_count() {
     let mut rng = StdRng::seed_from_u64(12);
     let mut counts = std::collections::BTreeMap::<String, usize>::new();
     for _ in 0..3000 {
-        let chosen = choose(&all, &mut rng).unwrap();
+        let chosen = choose(&all, Choice::All, None, &mut rng).unwrap();
         *counts.entry(chosen.plugin_id.clone()).or_default() += 1;
     }
     println!("counts {counts:?}");
@@ -77,9 +78,50 @@ fn every_plugin_is_chosen_about_equally_often_whatever_its_patch_count() {
 }
 
 #[test]
+fn pads_that_play_chords_choose_from_the_chord_role_of_the_plugins_that_have_it() {
+    let mut all = vec![
+        patch_of("a", "Pads/Warm Pad.fxp"),
+        patch_of("a", "Leads/Mono Lead.fxp"),
+        patch_of("a", "Keys/Grand Piano.fxp"),
+        patch_of("b", "Basses/Sub Bass.fxp"),
+        patch_of("b", "Drums/Kick 1.fxp"),
+        patch_of("c", "Strings/Slow Strings.fxp"),
+    ];
+    classify(&mut all);
+    let mut rng = StdRng::seed_from_u64(12);
+    let mut chosen = |choice| {
+        (0..300)
+            .map(|_| {
+                choose(&all, choice, None, &mut rng)
+                    .unwrap()
+                    .display
+                    .clone()
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let chords = chosen(Choice::Chord);
+    assert_eq!(
+        chords.iter().collect::<Vec<_>>(),
+        [
+            "Keys/Grand Piano.fxp",
+            "Pads/Warm Pad.fxp",
+            "Strings/Slow Strings.fxp"
+        ]
+    );
+    assert_eq!(chosen(Choice::All).len(), all.len());
+    assert!(choose(&all[3..5], Choice::Chord, None, &mut rng).is_none());
+    // The patch already playing is no choice.
+    let playing = Some("Pads/Warm Pad.fxp");
+    for _ in 0..50 {
+        let next = choose(&all[..3], Choice::Chord, playing, &mut rng).unwrap();
+        assert_eq!(next.display, "Keys/Grand Piano.fxp");
+    }
+}
+
+#[test]
 fn no_candidate_chooses_nothing() {
     let mut rng = StdRng::seed_from_u64(12);
-    assert!(choose(&[], &mut rng).is_none());
+    assert!(choose(&[], Choice::All, None, &mut rng).is_none());
     assert!(plugins(&[]).is_empty());
 }
 
@@ -163,4 +205,32 @@ fn each_drum_row_takes_its_default_or_its_first_patch_by_name() {
     );
     let error = drums::defaults(&rows[..4]).unwrap_err();
     assert!(error.contains("Hi-Hat"), "{error}");
+}
+
+#[test]
+fn waits_speak_both_languages() {
+    use crate::i18n::{text_in, with_language};
+    let waits = || {
+        [
+            Wait::Spare,
+            Wait::Catalog,
+            Wait::Starting("Surge XT"),
+            Wait::Loading("Surge XT"),
+        ]
+        .map(|w| w.text())
+    };
+    let keys = [
+        "wait_spare",
+        "wait_catalog",
+        "wait_plugin_start",
+        "wait_patch_load",
+    ];
+    let ja = waits();
+    let en = with_language("en", waits);
+    for (language, shown) in [("ja", &ja), ("en", &en)] {
+        let expected = keys.map(|k| text_in(language, k).replace("{$plugin}", "Surge XT"));
+        assert_eq!(*shown, expected, "{language}");
+    }
+    assert!(ja.iter().zip(&en).all(|(j, e)| j != e), "{ja:?} {en:?}");
+    assert_eq!(ja[2], "Surge XT を起動しています…");
 }

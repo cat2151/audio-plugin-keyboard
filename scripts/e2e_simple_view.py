@@ -2,7 +2,7 @@
 
 The exe runs with LOCALAPPDATA under target/e2e/simple-view (kept between runs, see
 e2e_launch.py) as a new keyboard, so it opens in the Simple view. Needs PIL and cmrt's patch
-catalog (see e2e_random.py).
+catalog (see e2e_random.py). F2 goes in once the app has settled (see e2e_keys.py).
 1. The window shows an LED (its dark back) with lit text: `Surge XT / Init Saw`.
 2. F2 plays a random patch: its plugin is saved in workspace.mid within 30 s.
 3. The LED's lit text has changed, and the window is saved to target/e2e/simple-view.png.
@@ -19,10 +19,27 @@ import time
 import e2e_palette
 import e2e_random
 from e2e_companions import rect
-from e2e_keys import KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE, bring_to_front, key_input, send
-from e2e_launch import EXE, ROOT, TITLE, forget_workspace, user32, wait_for, wait_window
+from e2e_keys import (
+    KEYEVENTF_KEYUP,
+    KEYEVENTF_SCANCODE,
+    bring_to_front,
+    key_input,
+    send,
+    wait_settled,
+)
+from e2e_launch import (
+    EXE,
+    ROOT,
+    TITLE,
+    forget_workspace,
+    unreached,
+    user32,
+    wait_for,
+    wait_window,
+)
 
 LOCAL = ROOT / "target" / "e2e" / "simple-view" / "local"
+PROBE = ROOT / "target" / "e2e" / "simple-view" / "probe.txt"
 SHOT = ROOT / "target" / "e2e" / "simple-view.png"
 LED_BACK = (0x1A, 0x06, 0x04)
 # The first frames, and the repaint after a patch is saved.
@@ -66,6 +83,9 @@ def led(image):
 
 def run(hwnd):
     """Steps 1 to 3; returns an error or None."""
+    error = unreached(LOCAL) or wait_settled(PROBE)
+    if error:
+        return error
     if not bring_to_front(hwnd):
         return "the keyboard window did not come to the front"
     time.sleep(SETTLE)
@@ -108,8 +128,9 @@ def main():
     user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     LOCAL.mkdir(parents=True, exist_ok=True)
     forget_workspace(LOCAL)
-    env = dict(os.environ, LOCALAPPDATA=str(LOCAL))
-    process = subprocess.Popen([str(EXE)], env=env)
+    PROBE.unlink(missing_ok=True)
+    env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     try:
         hwnd = wait_window(process)
         if hwnd is None:

@@ -1,7 +1,7 @@
 //! A new Drum Kit container plays the player's default kit: the player names the kit and makes
 //! its state, each as a windowless run answering one request, on a worker.
 use crate::{
-    chain_settings::PluginState, drum_kit::Kit, patch_reference::PatchReference, resident,
+    chain_settings::PluginState, drum_kit::Kit, i18n, patch_reference::PatchReference, resident,
 };
 use std::{
     io::Write,
@@ -37,7 +37,7 @@ fn failed(output: &std::process::Output) -> Option<String> {
 pub fn load(player: &Path) -> Result<(PluginState, Kit), String> {
     let output = headless(player, "--default-drum-kit")
         .output()
-        .map_err(|e| format!("playerを起動できません: {e}"))?;
+        .map_err(|e| i18n::with_error("error_player_start", e))?;
     if let Some(error) = failed(&output) {
         return Err(error);
     }
@@ -47,20 +47,20 @@ pub fn load(player: &Path) -> Result<(PluginState, Kit), String> {
     kit.validate()?;
     let mut child = headless(player, "--restore-state")
         .spawn()
-        .map_err(|e| format!("playerを起動できません: {e}"))?;
+        .map_err(|e| i18n::with_error("error_player_start", e))?;
     let request = serde_json::to_vec(&reference).map_err(|e| e.to_string())?;
     let sent = child
         .stdin
         .take()
-        .ok_or("playerの標準入力を使えません")?
+        .ok_or_else(|| i18n::t("error_player_stdin"))?
         .write_all(&request);
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     sent.map_err(|e| e.to_string())?;
     if let Some(error) = failed(&output) {
-        return Err(format!("playerの復元に失敗しました: {error}"));
+        return Err(i18n::with_error("error_player_restore", error));
     }
     if output.stdout.is_empty() || output.stdout.len() > MAX_STATE {
-        return Err("playerが返したstateの大きさが不正です".into());
+        return Err(i18n::t("error_player_state_size").into());
     }
     let slot = PluginState {
         plugin: reference.plugin.clone(),

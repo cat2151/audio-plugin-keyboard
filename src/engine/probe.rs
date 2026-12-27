@@ -1,5 +1,6 @@
 //! Opt-in output diagnostics: the audio callback stores records in a fixed ring of atomics,
 //! and the UI thread drains them into the file named by `ENV`.
+use eframe::egui;
 use std::{
     io::Write,
     sync::atomic::{AtomicU64, Ordering},
@@ -117,8 +118,10 @@ pub struct ProbeFile {
     probe: std::sync::Arc<Probe>,
     file: std::io::BufWriter<std::fs::File>,
     read: u64,
-    /// The `z` pad center last written.
-    pad: Option<(f32, f32)>,
+    /// The places last written, by name.
+    places: Vec<(&'static str, egui::Pos2)>,
+    /// What `settled` was last told.
+    settled: bool,
 }
 
 impl ProbeFile {
@@ -134,7 +137,8 @@ impl ProbeFile {
                 probe: Default::default(),
                 file,
                 read: 0,
-                pad: None,
+                places: vec![],
+                settled: false,
             })
         })())
     }
@@ -143,14 +147,25 @@ impl ProbeFile {
         self.probe.clone()
     }
 
-    /// `pad <x> <y>`: where the `z` pad's center is, in physical pixels from the window's
+    /// `<name> <x> <y>`: where the center of a control is, in physical pixels from the window's
     /// client area; written when it moves.
-    pub fn pad(&mut self, x: f32, y: f32) -> std::io::Result<()> {
-        if self.pad == Some((x, y)) {
+    pub fn place(&mut self, name: &'static str, at: egui::Pos2) -> std::io::Result<()> {
+        if self.places.contains(&(name, at)) {
             return Ok(());
         }
-        self.pad = Some((x, y));
-        writeln!(self.file, "pad {x} {y}")
+        self.places.retain(|(n, _)| *n != name);
+        self.places.push((name, at));
+        writeln!(self.file, "{name} {} {}", at.x, at.y)
+    }
+
+    /// `settled`: no instrument is left to open, which would block the keys; written each
+    /// time `settled` becomes true.
+    pub fn settled(&mut self, settled: bool) -> std::io::Result<()> {
+        let before = std::mem::replace(&mut self.settled, settled);
+        if settled && !before {
+            writeln!(self.file, "settled")?;
+        }
+        Ok(())
     }
 
     /// `random <plugins> <plugin id>`: a random patch of `plugin_id` plays, chosen among
@@ -221,6 +236,46 @@ mod tests {
         seen.clear();
         probe.drain(&mut read, |r| seen.push(r));
         assert!(seen.is_empty());
+    }
+
+    #[test]
+    fn settled_is_written_each_time_it_becomes_true() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/unit-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("probe-settled.txt");
+        let mut file = ProbeFile {
+            probe: Default::default(),
+            file: std::io::BufWriter::new(std::fs::File::create(&path).unwrap()),
+            read: 0,
+            places: vec![],
+            settled: false,
+        };
+        for (settled, lines) in [(false, 0), (true, 1), (true, 1), (false, 1), (true, 2)] {
+            file.settled(settled).unwrap();
+            file.write().unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert_eq!(text, "settled\n".repeat(lines));
+        }
+    }
+
+    #[test]
+    fn a_place_is_written_when_it_moves() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/unit-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("probe-places.txt");
+        let mut file = ProbeFile {
+            probe: Default::default(),
+            file: std::io::BufWriter::new(std::fs::File::create(&path).unwrap()),
+            read: 0,
+            places: vec![],
+            settled: false,
+        };
+        for (name, x) in [("pad", 1.5), ("hold", 1.5), ("pad", 1.5), ("pad", 2.0)] {
+            file.place(name, egui::pos2(x, 3.0)).unwrap();
+        }
+        file.write().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "pad 1.5 3\nhold 1.5 3\npad 2 3\n");
     }
 
     #[test]

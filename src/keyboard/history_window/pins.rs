@@ -7,7 +7,7 @@ fn save_pins(s: &mut Session) {
         return;
     };
     if let Err(error) = history::write_pins(&history::pins_path(dir), &b.pins) {
-        s.error = Some(format!("ピン留めを保存できません: {error}"));
+        s.error = Some(crate::i18n::with_error("error_pins_unsaved", error));
     }
 }
 

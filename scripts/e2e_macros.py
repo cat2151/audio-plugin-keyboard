@@ -1,14 +1,16 @@
-"""F3 sweeps the Simple view's Macro rows in the real app, and F3 again stops them.
+"""The Simple view's Macro rows sweep from the start in the real app; F3 stops them and F3 again
+starts them.
 
 The exe runs with LOCALAPPDATA under target/e2e/macros (kept between runs, see e2e_launch.py)
 from a workspace.mid that the ignored test `workspace::tests::e2e_fixture_macros` writes: one
 container of a patch with Macros. A new status opens the Simple view, which shows the rows.
-1. Surge XT `Basses/Bass 4.fxp` (Macro 1 to 6 on CC41 to CC46): `z` held for 1 s sends no Macro
-   CC word (CC41 to CC48); F3, then `z` held for 3 s sends CC41 and CC42 with 3 or more values
-   each; F3, then `z` held for 1 s sends none.
-2. The first Vaporizer2 patch of cmrt's catalog with Macros: F3, then `z` held for 3 s gives
-   `macro` lines in the probe (the parameter values the audio callback sends) with 3 or more
-   values. SKIP when the catalog has no installed Vaporizer2 patch with Macros.
+The keys go in once the app has settled (see e2e_keys.py).
+1. Surge XT `Basses/Bass 4.fxp` (Macro 1 to 6 on CC41 to CC46): `z` held for 3 s sends CC41 and
+   CC42 with 3 or more values each; F3, then `z` held for 1 s sends no Macro CC word (CC41 to
+   CC48); F3, then `z` held for 3 s sends CC41 and CC42 with 3 or more values each again.
+2. The first Vaporizer2 patch of cmrt's catalog with Macros: `z` held for 3 s gives `macro`
+   lines in the probe (the parameter values the audio callback sends) with 3 or more values.
+   SKIP when the catalog has no installed Vaporizer2 patch with Macros.
 """
 
 import os
@@ -25,16 +27,13 @@ from e2e_keys import (
     key_input,
     send,
 )
-from e2e_launch import EXE, ROOT, TITLE, forget_workspace, wait_for, wait_window
+from e2e_launch import EXE, ROOT, TITLE, forget_workspace, unreached, wait_window
 
 E2E = ROOT / "target" / "e2e" / "macros"
 LOCAL = E2E / "local"
 PROBE = E2E / "probe.txt"
 SCAN_F3 = 0x3D
 SCAN_Z = 0x2C
-# The audio stream's first peak; the first frames read the rows.
-READY_TIMEOUT = 30.0
-SETTLE = 1.5
 FIXTURE = "workspace::tests::e2e_fixture_macros"
 MACRO_CCS = range(41, 49)
 VAPORIZER2 = "Vaporizer2"
@@ -69,21 +68,22 @@ class Run:
     def __init__(self):
         PROBE.unlink(missing_ok=True)
         env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
-        self.process = subprocess.Popen([str(EXE)], env=env)
+        self.process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
         self.probe = Probe(PROBE)
         self.macro_lines = []
         self.hwnd = None
 
     def start(self):
-        """Waits for the window and the first peak; returns an error or None."""
+        """Waits for the window and for the app to settle; returns an error or None."""
         self.hwnd = wait_window(self.process)
         if self.hwnd is None:
             return f"no '{TITLE}' window (exit code {self.process.poll()})"
-        if not wait_for(lambda: any(l.startswith("peak ") for _, l in self.lines()), READY_TIMEOUT):
-            return f"no audio callback peak in {PROBE} within {READY_TIMEOUT:.0f} s"
+        error = unreached(LOCAL) or self.probe.wait_settled()
+        if error:
+            return error
         if not bring_to_front(self.hwnd):
             return "the keyboard window did not come to the front"
-        self.settle(SETTLE)
+        self.settle(0.2)
         return None
 
     def lines(self):
@@ -127,32 +127,33 @@ class Run:
             self.process.wait()
 
 
+def swept(app, when):
+    """`z` held 3 s sends CC41 and CC42 with 3 or more values each; returns an error or None."""
+    start = app.hold_z(3.0)
+    counts = {cc: len(set(v)) for cc, v in sorted(macro_ccs(app.probe, start[0]).items())}
+    if any(counts.get(cc, 0) < 3 for cc in (41, 42)):
+        return f"1: {when}, distinct values per Macro CC: {counts}"
+    print(f"1: {when}, z held 3 s: distinct values per Macro CC {counts}")
+    return None
+
+
 def surge(app):
     """Step 1; returns an error or None."""
-    start = app.hold_z(1.0)
-    idle = macro_ccs(app.probe, start[0])
-    if idle:
-        return f"1: stopped rows sent Macro CCs {idle}"
-    print("1: z held 1 s before F3: no Macro CC")
-    app.f3()
-    start = app.hold_z(3.0)
-    swept = macro_ccs(app.probe, start[0])
-    counts = {cc: len(set(v)) for cc, v in sorted(swept.items())}
-    if any(counts.get(cc, 0) < 3 for cc in (41, 42)):
-        return f"1: after F3, distinct values per Macro CC: {counts}"
-    print(f"1: F3, z held 3 s: distinct values per Macro CC {counts}")
+    error = swept(app, "at start")
+    if error:
+        return error
     app.f3()
     start = app.hold_z(1.0)
     stopped = macro_ccs(app.probe, start[0])
     if stopped:
-        return f"1: after the second F3 the Macro CCs went on: {stopped}"
-    print("1: F3 again, z held 1 s: no Macro CC")
-    return None
+        return f"1: after F3 the Macro CCs went on: {stopped}"
+    print("1: F3, z held 1 s: no Macro CC")
+    app.f3()
+    return swept(app, "F3 again")
 
 
 def vaporizer2(app):
     """Step 2; returns an error or None."""
-    app.f3()
     start = app.hold_z(3.0)
     lines = app.macro_lines[start[1] :]
     levels = {}
@@ -161,8 +162,8 @@ def vaporizer2(app):
         levels.setdefault(int(number), set()).add(int(level))
     counts = {n: len(v) for n, v in sorted(levels.items())}
     if not counts or max(counts.values()) < 3:
-        return f"2: after F3, distinct parameter values per Macro: {counts}"
-    print(f"2: F3, z held 3 s: distinct parameter values per Macro {counts}")
+        return f"2: at start, distinct parameter values per Macro: {counts}"
+    print(f"2: at start, z held 3 s: distinct parameter values per Macro {counts}")
     return None
 
 

@@ -59,7 +59,7 @@ pub(super) fn days(name: &str) -> std::path::PathBuf {
 
 /// A keyboard over the history in `dir`, with its history pane opened by Ctrl+J, and a
 /// context the pane is drawn in on its own.
-fn opened(dir: &Path) -> (egui::Context, Session, egui::Context) {
+pub(super) fn opened(dir: &Path) -> (egui::Context, Session, egui::Context) {
     let (ctx, mut s) = open();
     s.keep_history_in(dir.to_owned());
     run(&ctx, &mut s, tap(Key::J, Modifiers::CTRL).to_vec(), true);
@@ -85,12 +85,12 @@ fn draw(ctx: &egui::Context, s: &mut Session, events: Vec<egui::Event>) -> egui:
 }
 
 /// Each key pressed and released in the focused history pane.
-fn keys(window: &egui::Context, s: &mut Session, keys: &[(Key, Modifiers)]) {
+pub(super) fn keys(window: &egui::Context, s: &mut Session, keys: &[(Key, Modifiers)]) {
     let events = keys.iter().flat_map(|&(k, m)| tap(k, m)).collect();
     draw(window, s, events);
 }
 
-fn plain(k: Key) -> (Key, Modifiers) {
+pub(super) fn plain(k: Key) -> (Key, Modifiers) {
     (k, Modifiers::NONE)
 }
 
@@ -217,7 +217,7 @@ fn arrows_select_and_space_auditions_until_pressed_again() {
     keys(&window, &mut s, &[plain(Key::Space)]);
     assert_eq!(auditions(&mut s), [(0, Command::Stop)]);
     assert!(!history_window::listed(&s).unwrap().2);
-    assert_eq!(history_window::title(&s), history_window::TITLE);
+    assert_eq!(history_window::title(&s), crate::i18n::t("pane_history"));
 }
 
 #[test]
@@ -385,4 +385,5 @@ fn choosing_a_container_lists_only_its_rows() {
     assert_eq!(listed(&s).0.len(), 4);
 }
 
+mod languages;
 mod pane;

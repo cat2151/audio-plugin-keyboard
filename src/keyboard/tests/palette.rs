@@ -65,7 +65,7 @@ pub(super) fn choose(ctx: &egui::Context, s: &mut Session, query: &str) {
 }
 
 /// Ctrl+Shift+P, then `query` typed.
-fn search(ctx: &egui::Context, s: &mut Session, query: &str) {
+pub(super) fn search(ctx: &egui::Context, s: &mut Session, query: &str) {
     run(ctx, s, ctrl_shift_p(), true);
     run(ctx, s, vec![egui::Event::Text(query.into())], true);
     run(ctx, s, vec![], true);
@@ -284,4 +284,5 @@ fn disabled_candidates_follow_their_conditions() {
 }
 
 mod guard;
+mod languages;
 mod routing;

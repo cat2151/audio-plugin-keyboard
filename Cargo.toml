@@ -19,9 +19,13 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Plugin path comparison (shared/chain_settings.rs) and Dexed cartridge paths of catalog patches.
 cmrt-core = { path = "../clap-mml-play-server/core-lib", default-features = false }
+# The images cat-plugin-player saved of the plugins.
+plugin-images = { path = "../repl-plugin-player/plugin-images" }
 # The patch catalog: candidates for a random patch and the drum rows, and their states.
 cmrt-patches = { path = "../clap-mml-render-tui/patches" }
 cmrt-tui-core = { path = "../clap-mml-render-tui/tui-core" }
+# The orders of the arpeggio's notes.
+cmrt-arpeggiator = { path = "../clap-mml-render-tui/arpeggiator" }
 # Builds cmrt's catalog from its portable/ files when absent.
 cmrt-catalog-portable = { path = "../clap-mml-render-tui/catalog-portable" }
 rand = "0.8"
@@ -34,6 +38,10 @@ toml = "=1.2.1"
 # The command palette's search, with the same versions as cat-plugin-player.
 regex = "1"
 rustmigemo = { git = "https://github.com/oguna/rustmigemo.git", rev = "121101dfcfd9465c998ba53fabe43773b14bf868" }
+
+[dev-dependencies]
+# Draws the screens of examples/screens.rs without a window. The version of the locked egui.
+egui_kittest = { version = "=0.38.0", features = ["wgpu"] }
 
 [lints.rust]
 # The shared ffi.rs tests the sibling apps' feature; this app never enables it.

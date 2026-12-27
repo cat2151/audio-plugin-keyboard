@@ -1,12 +1,10 @@
 //! Panes outside the main window, in the trees of OS windows of their own; each window is an
 //! immediate viewport (an OS window under eframe, an embedded `egui::Window` headless).
 use super::{Layout, Pane, TAB_BAR, collect_panes, freed, simplification, title};
+use crate::i18n::t;
 use crate::keyboard::{Session, owner, palette, play, window};
 use eframe::egui;
 use egui_tiles::{Container, Tile, TileId, Tiles, Tree};
-
-const FLOAT: &str = "フローティングする";
-const DOCK: &str = "ドッキングする";
 
 /// A window the panes are drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +50,16 @@ impl Float {
             // Not the main tree's id: its tiles of the same number would share widget ids.
             tree: Tree::new(id.0.with("dock"), root, tiles),
             focus: None,
+            owned: false,
+        }
+    }
+
+    /// The same window, to be adopted again once it is drawn.
+    pub(super) fn copy(&self) -> Self {
+        Self {
+            id: self.id,
+            tree: self.tree.clone(),
+            focus: self.focus,
             owned: false,
         }
     }
@@ -189,7 +197,7 @@ impl Layout {
 /// The tab's menu.
 pub(super) fn menu(response: &egui::Response, float: &mut bool) {
     response.context_menu(|ui| {
-        if ui.button(FLOAT).clicked() {
+        if ui.button(t("dock_float")).clicked() {
             *float = true;
         }
     });
@@ -223,6 +231,11 @@ pub(super) fn windows(ctx: &egui::Context, s: &mut Session) {
         if let Some(rect) = placed {
             builder = builder.with_position(rect.min);
         }
+        // The list keeps the keys while a previewed layout opens its windows. Only on the frame
+        // that creates the window: a changed `active` makes egui create the window again.
+        if s.picker.active() && !ctx.input(|i| i.raw.viewports.contains_key(&id)) {
+            builder = builder.with_active(false);
+        }
         if let Some(at) = s.dock.fresh.iter().position(|&v| v == id) {
             s.dock.fresh.remove(at);
             ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
@@ -246,7 +259,7 @@ pub(super) fn windows(ctx: &egui::Context, s: &mut Session) {
                 let row = egui::vec2(ui.available_width(), TAB_BAR);
                 let layout = egui::Layout::left_to_right(egui::Align::Center);
                 ui.allocate_ui_with_layout(row, layout, |ui| {
-                    docked |= ui.button(DOCK).clicked();
+                    docked |= ui.button(t("dock_dock")).clicked();
                 });
                 super::draw(ui, s, host);
             };

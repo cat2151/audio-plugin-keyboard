@@ -6,7 +6,8 @@ on it (the drum pads keep their notes); Ctrl+, adds the settings pane (seen in
 Run 2 (same LOCALAPPDATA): the keyboard window opens where it was moved, at the size it had,
 and the settings pane is still in `layout-auto.toml` a second after the start; `z` plays the kick (GM 36, the drum container is still selected) and is heard; Left
 selects the other container, whose `z` plays C4 on another lane, so both containers came back.
-The UMP words and peaks come from the probe file, as in e2e_keys.py.
+The UMP words and peaks come from the probe file, and the keys go in once the app has settled,
+as in e2e_keys.py.
 """
 
 import ctypes
@@ -22,7 +23,6 @@ from e2e_expression import VK_SHIFT
 from e2e_keys import (
     KEYEVENTF_KEYUP,
     KEYEVENTF_SCANCODE,
-    READY_TIMEOUT,
     SCAN_Z,
     Probe,
     bring_to_front,
@@ -104,11 +104,14 @@ def played(probe):
 
 def first_run(process, hwnd, probe):
     full_view()
+    settled = probe.settled
     tap(0x31, (VK_CONTROL, VK_SHIFT))  # N
     time.sleep(0.3)
     tap(e2e_containers.SCAN_DOWN, flags=KEYEVENTF_EXTENDEDKEY)
     tap(e2e_containers.SCAN_ENTER)
-    settle(probe, e2e_containers.OPEN)
+    error = probe.wait_settled(settled)
+    if error:
+        return error
     tap(SCAN_UP, flags=KEYEVENTF_EXTENDEDKEY)
     tap(SCAN_COMMA, (VK_CONTROL,))
     if not wait_for(lambda: "settings" in root_views(read_layout(LOCAL))):
@@ -141,8 +144,6 @@ def second_run(process, hwnd, probe):
     if [p for _, p in played(probe)] != [36]:
         return f"z played {played(probe)}, not the kick [36] of the drum container"
     drum_lane = played(probe)[0][0]
-    # The other container's chain opens after the first frame.
-    settle(probe, e2e_containers.OPEN)
     tap(e2e_containers.SCAN_LEFT, flags=KEYEVENTF_EXTENDEDKEY)
     time.sleep(0.2)
     error = held_z(probe)
@@ -160,16 +161,15 @@ def run(step):
     """Launches the app, runs `step(process, hwnd, probe)`, closes it; returns an error or None."""
     PROBE.unlink(missing_ok=True)
     env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
-    process = subprocess.Popen([str(EXE)], env=env)
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     probe = Probe(PROBE)
     try:
         hwnd = wait_window(process)
         if hwnd is None:
             return f"no '{TITLE}' window (exit code {process.poll()})"
-        deadline = time.monotonic() + READY_TIMEOUT
-        while probe.pad is None and time.monotonic() < deadline:
-            probe.lines()
-            time.sleep(0.05)
+        error = probe.wait_settled()
+        if error:
+            return error
         if not bring_to_front(hwnd):
             return "the keyboard window did not come to the front"
         time.sleep(0.2)

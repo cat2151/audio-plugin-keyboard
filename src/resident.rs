@@ -2,6 +2,7 @@
 //! only asked to show a browser. Dropping the link closes the pipes, which ends the player.
 use crate::chain_settings::PluginState;
 use crate::drum_kit::Kit;
+use crate::i18n;
 use crate::resident_ipc::{self, Listener, Open, Selected, Sender, ToEditor, ToPlayer};
 use eframe::egui;
 use std::{
@@ -23,6 +24,8 @@ pub struct Link {
     sender: Option<Sender>,
     /// The browser asked for last; a selection for another one is refused.
     target: Open,
+    /// The effect `target` names is in another place now, so its selections are refused.
+    moved: bool,
 }
 
 enum Event {
@@ -148,9 +151,10 @@ impl Link {
             std::process::id(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         );
-        let listener = Listener::create(&name).map_err(|e| format!("待ち受けできません: {e}"))?;
+        let listener =
+            Listener::create(&name).map_err(|e| i18n::with_error("error_player_listen", e))?;
         let child =
-            launch(executable, &name).map_err(|e| format!("playerを起動できません: {e}"))?;
+            launch(executable, &name).map_err(|e| i18n::with_error("error_player_start", e))?;
         let (deliver, events) = mpsc::channel();
         let context = Arc::new(Mutex::new(None::<egui::Context>));
         let repaint = context.clone();
@@ -162,6 +166,7 @@ impl Link {
             child,
             sender: None,
             target,
+            moved: false,
         })
     }
 
@@ -169,14 +174,27 @@ impl Link {
     /// for on connection instead.
     pub fn show(&mut self, target: Open) -> Result<(), String> {
         self.target = target;
+        self.moved = false;
         self.ask()
+    }
+
+    /// The effects of `container` changed places: a browser open for one of them by its place
+    /// would replace another.
+    pub fn effects_moved(&mut self, container: usize) {
+        if let Open::Effect {
+            track,
+            slot: Some(_),
+        } = self.target
+        {
+            self.moved |= track == container;
+        }
     }
 
     fn ask(&mut self) -> Result<(), String> {
         match &mut self.sender {
             Some(sender) => sender
                 .send(&ToPlayer::Open(self.target))
-                .map_err(|e| format!("cat-plugin-playerにつながりません: {e}")),
+                .map_err(|e| i18n::with_error("error_player_connect", e)),
             None => Ok(()),
         }
     }
@@ -234,7 +252,7 @@ impl Link {
                     } = *selected;
                     let result = self.check(target, kit.is_some()).and_then(|()| {
                         let state = resident_ipc::read_state(&state)
-                            .map_err(|e| format!("pluginのstateを読めませんでした: {e}"))?;
+                            .map_err(|e| i18n::with_error("error_plugin_state", e))?;
                         let slot = PluginState {
                             reference: reference.map(|r| *r),
                             plugin,
@@ -248,7 +266,7 @@ impl Link {
                         continue;
                     };
                     if let Err(error) = sender.send(&ToPlayer::Applied(result)) {
-                        return closed(Some(format!("playerに応答できませんでした: {error}")));
+                        return closed(Some(i18n::with_error("error_player_reply", error)));
                     }
                 }
                 Event::BrowserClosed => polled = Polled::BrowserClosed,
@@ -265,8 +283,8 @@ impl Link {
             (true, false) => return Err("Kit metadata is missing".into()),
             _ => {}
         }
-        if target != self.target {
-            return Err("browserを開いている間に選択先が変わったので、結果を捨てました".into());
+        if target != self.target || self.moved {
+            return Err(i18n::t("error_browser_moved").into());
         }
         Ok(())
     }
@@ -274,7 +292,7 @@ impl Link {
 
 fn closed(error: Option<String>) -> Polled {
     Polled::Closed(match error {
-        Some(error) => format!("cat-plugin-playerが止まりました: {error}"),
+        Some(error) => i18n::with_error("error_player_stopped", error),
         None => "cat-plugin-player closed".into(),
     })
 }

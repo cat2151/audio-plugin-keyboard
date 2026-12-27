@@ -12,7 +12,7 @@ fn presses_sweep_velocity_up_and_down_as_cat_plugin_player() {
         ]
     );
     assert_eq!(Velocity::Range40To100.of_press(7), 100);
-    assert_eq!(Velocity::V100.of_press(5), 100);
+    assert_eq!(Velocity::Fixed(100).of_press(5), 100);
 }
 
 #[test]

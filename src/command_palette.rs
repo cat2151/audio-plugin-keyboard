@@ -3,6 +3,7 @@
 //! revalidation.
 use eframe::egui::{self, Event, Key, Modifiers};
 
+mod command;
 mod history;
 #[cfg(test)]
 mod history_tests;
@@ -20,88 +21,10 @@ mod search_tests;
 mod tests;
 mod view;
 
+pub use command::{Command, KEYBOARD};
 pub use history::{configure, take_error};
 pub use pending::Pending;
 pub use row::shortcut_hint;
-
-/// One candidate: what it is called, and the keys that run it.
-#[derive(Clone)]
-pub struct Command {
-    id: &'static str,
-    /// The pane it runs in.
-    screen: &'static str,
-    /// What it acts on when chosen; a different value before it runs cancels it.
-    target: Option<String>,
-    label: &'static str,
-    japanese: &'static str,
-    words: &'static str,
-    shortcut: &'static str,
-    keys: Vec<(Key, Modifiers)>,
-    enabled: bool,
-}
-
-impl Command {
-    pub fn new(
-        id: &'static str,
-        label: &'static str,
-        japanese: &'static str,
-        words: &'static str,
-        shortcut: &'static str,
-        keys: &[(Key, Modifiers)],
-        enabled: bool,
-    ) -> Self {
-        Self {
-            id,
-            screen: "Keyboard",
-            target: None,
-            label,
-            japanese,
-            words,
-            shortcut,
-            keys: keys.to_vec(),
-            enabled,
-        }
-    }
-
-    /// The same command in the pane `screen`.
-    pub fn in_pane(self, screen: &'static str) -> Self {
-        Self { screen, ..self }
-    }
-
-    /// The same command acting on `target`.
-    pub fn on(self, target: String) -> Self {
-        Self {
-            target: Some(target),
-            ..self
-        }
-    }
-
-    pub fn id(&self) -> &'static str {
-        self.id
-    }
-
-    /// It can run now; the palette lists only these.
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    fn label(&self) -> String {
-        format!("{}: {} / {}", self.screen, self.label, self.japanese)
-    }
-
-    fn key_label(&self) -> String {
-        self.shortcut.into()
-    }
-
-    fn identity(&self) -> String {
-        format!("{}/{}", self.screen, self.id)
-    }
-
-    fn matches(&self, query: &search::SearchQuery) -> bool {
-        let text = format!("{} {} {}", self.label(), self.words, self.shortcut);
-        query.matches(&text)
-    }
-}
 
 #[derive(Clone, Default)]
 struct State {
@@ -223,12 +146,12 @@ pub fn begin(ctx: &egui::Context, commands: Vec<Command>, allowed: bool) -> Opti
     if !fresh {
         clear(ctx, true);
     }
-    if let Some(label) = fresh.then(|| state.pending.take()).flatten() {
+    if let Some(key) = fresh.then(|| state.pending.take()).flatten() {
         state.handled = Some(token);
         // UI state can change while a worker completes: never dispatch a stale action.
         if allowed {
             if let Some(command) = commands.iter().find(|c| {
-                c.label == label
+                c.key == key
                     && c.screen == state.pending_screen
                     && c.enabled
                     && c.target == state.pending_target
@@ -398,7 +321,7 @@ pub fn end(ctx: &egui::Context, suspended: Option<Suspended>, handled: bool) {
     if cancel || chosen.is_some() {
         state.open = false;
         release_owner(ctx);
-        state.pending = chosen.map(|c| c.label);
+        state.pending = chosen.map(|c| c.key);
         if let Some(command) = chosen {
             state.pending_screen = command.screen;
             state.pending_query = state.query.clone();

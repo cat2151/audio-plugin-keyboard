@@ -6,7 +6,8 @@ the peak line in the probe file, so they include the app's 20 ms probe interval.
 The key goes in by scancode (SendInput), so it reaches the app as the physical `z` key; the
 mouse goes to the `z` pad's center, which the app writes to the probe file as `pad <x> <y>`.
 The exe runs with LOCALAPPDATA under target/e2e, which is kept between runs (see
-e2e_launch.py).
+e2e_launch.py). No key goes in before the app writes `settled` to the probe file: until then
+it opens instruments on the UI thread, which holds keys back for longer than 300 ms.
 With --companions, the settings and piano panes are opened by their keys first and the pads
 are checked with them open (see e2e_companions.py). With --expression, velocity, modulation and
 help are checked by their keys first (see e2e_expression.py). With --containers, a Drum container
@@ -46,13 +47,15 @@ from e2e_launch import (
     TITLE,
     WM_CLOSE,
     forget_workspace,
+    unreached,
     user32,
     wait_window,
 )
 
 LOCAL = ROOT / "target" / "e2e" / "keys" / "local"
 PROBE = ROOT / "target" / "e2e" / "keys" / "probe.txt"
-READY_TIMEOUT = 15.0
+# The patch catalog, then every instrument: about 12 s.
+SETTLED_TIMEOUT = 60.0
 HOLD = 0.5
 SOUND_WITHIN = 0.3
 SILENT_WITHIN = 2.0
@@ -131,6 +134,8 @@ class Probe:
         self.pad = None
         # (time seen, lane, word) of every `word` line so far.
         self.words = []
+        # `settled` lines so far: one each time no instrument was left to open.
+        self.settled = 0
 
     def lines(self):
         """New complete lines, each with the time it was read."""
@@ -149,22 +154,48 @@ class Probe:
             elif line.startswith("word "):
                 _, _, lane, word = line.split()
                 self.words.append((now, int(lane), int(word, 16)))
+            elif line == "settled":
+                self.settled += 1
             found.append((now, line))
         return found
 
+    def wait_settled(self, after=0):
+        """Waits until the app has settled more than `after` times; returns an error or None."""
+        deadline = time.monotonic() + SETTLED_TIMEOUT
+        while True:
+            self.lines()
+            if self.settled > after:
+                return None
+            if time.monotonic() > deadline:
+                return f"the app still opens instruments after {SETTLED_TIMEOUT:.0f} s"
+            time.sleep(0.02)
+
     def wait_peak(self, test, timeout):
-        """Seconds from now until a peak line passes `test`, or None."""
+        """Seconds from now until a peak line passes `test`, or None after `timeout`."""
         start = time.monotonic()
-        while time.monotonic() - start < timeout + 0.1:
+        while True:
             for seen, line in self.lines():
+                if seen - start > timeout:
+                    return None
                 if line.startswith("peak ") and test(float(line.split()[2])):
                     return seen - start
+            if time.monotonic() - start > timeout:
+                return None
             time.sleep(0.002)
-        return None
 
     def close(self):
         if self.file is not None:
             self.file.close()
+
+
+def wait_settled(path):
+    """`Probe.wait_settled` on the probe file `path`, for a script that reads nothing else of
+    it."""
+    probe = Probe(path)
+    try:
+        return probe.wait_settled()
+    finally:
+        probe.close()
 
 
 def bring_to_front(hwnd):
@@ -294,7 +325,7 @@ def main():
         e2e_resident.TEMP.mkdir(parents=True, exist_ok=True)
         e2e_resident.LOG.unlink(missing_ok=True)
         env.update(TEMP=str(e2e_resident.TEMP), TMP=str(e2e_resident.TEMP))
-    process = subprocess.Popen([str(EXE)], env=env)
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     probe = Probe(PROBE)
     player = None
     try:
@@ -302,11 +333,7 @@ def main():
         if hwnd is None:
             print(f"FAIL: no '{TITLE}' window (exit code {process.poll()})")
             return 1
-        deadline = time.monotonic() + READY_TIMEOUT
-        while probe.pad is None and time.monotonic() < deadline:
-            probe.lines()
-            time.sleep(0.05)
-        error = play(
+        error = unreached(LOCAL) or probe.wait_settled() or play(
             hwnd,
             probe,
             process.pid,

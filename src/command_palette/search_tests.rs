@@ -2,7 +2,7 @@ use super::*;
 
 fn plugin_command() -> Command {
     // No romaji aliases: the visible Japanese description must be searchable.
-    Command::new(
+    Command::literal(
         "rescan",
         "Rescan",
         "プラグインを再スキャン…",
@@ -33,7 +33,7 @@ fn migemo_searches_japanese_description_and_preserves_literal_and_search() {
         query.update(text);
         assert!(!command.matches(&query), "{text}");
     }
-    let save = Command::new(
+    let save = Command::literal(
         "save",
         "Save",
         "設定を保存",

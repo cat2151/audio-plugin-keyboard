@@ -8,6 +8,7 @@ use super::{
 use crate::{
     chain_settings::{PluginState, Settings},
     drum_kit::Kit,
+    i18n,
     recording::{Mode, Recorder, Voicing},
     resident_ipc::Open,
     smf::model::Event,
@@ -88,6 +89,7 @@ pub(super) fn select(s: &mut Session, index: usize) {
 
 /// A new recorder for the selected container, with its pads as they were left.
 pub(super) fn start(s: &mut Session) {
+    s.effect_keys.leave();
     let mut settings = *s.settings();
     if let Some(v) = s.sound().voicing {
         settings.set_voicing(v);
@@ -144,15 +146,18 @@ pub(super) fn chosen(
     slot: PluginState,
 ) -> Result<(usize, Settings), String> {
     let (Open::Patch { track } | Open::Effect { track, .. }) = target else {
-        return Err("このbrowserの選択は鍵盤では使えません".into());
+        return Err(i18n::t("error_browser_unusable").into());
     };
-    let sound = s.sounds.get(track).ok_or("containerがありません")?;
+    let sound = s
+        .sounds
+        .get(track)
+        .ok_or_else(|| i18n::t("error_no_container"))?;
     if sound.drums {
-        return Err(super::DRUM_PATCHES.into());
+        return Err(i18n::t(super::DRUM_PATCHES).into());
     }
     // A kit's instrument comes with its notes, from the kit browser only.
     if sound.kit.is_some() && matches!(target, Open::Patch { .. }) {
-        return Err(super::KIT_PATCHES.into());
+        return Err(i18n::t(super::KIT_PATCHES).into());
     }
     let mut patch = sound.patch.clone();
     match target {
@@ -161,7 +166,7 @@ pub(super) fn chosen(
     }
     // Effects need an instrument; Init Saw becomes the plugin it is opened from.
     if patch.instrument.is_none() {
-        return Err("Init Sawにはeffectをつなげません。先に音色を選んでください".into());
+        return Err(i18n::t("error_effect_needs_patch").into());
     }
     patch.validate()?;
     Ok((track, patch))
@@ -174,20 +179,10 @@ fn place(
     slot: PluginState,
 ) -> Result<(), String> {
     let at = at.unwrap_or(effects.len().saturating_sub(1));
-    if effects.iter().enumerate().any(|(index, effect)| {
-        index != at
-            && effect.plugin.format == slot.plugin.format
-            && effect.plugin.id == slot.plugin.id
-    }) {
-        return Err(format!(
-            "{}は既に別のslotにつながっています",
-            slot.plugin.name
-        ));
-    }
     match at.cmp(&effects.len()) {
         std::cmp::Ordering::Less => effects[at] = slot,
         std::cmp::Ordering::Equal => effects.push(slot),
-        std::cmp::Ordering::Greater => return Err("そのeffect slotはありません".into()),
+        std::cmp::Ordering::Greater => return Err(i18n::t("error_no_effect_slot").into()),
     }
     Ok(())
 }

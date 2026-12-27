@@ -1,5 +1,6 @@
 //! What the keyboard pads play, and what they recorded as SMF-style events at pattern-relative
 //! ticks. Storing those events is the caller's.
+use crate::i18n;
 use crate::smf::model::Event;
 use std::time::Duration;
 
@@ -15,17 +16,17 @@ pub use pitches::{Pad, ROW_KEYS, pitches};
 pub use recorder::{Recorder, Take};
 pub use settings::{Key, Mode, Range, Scale, Settings, Voicing};
 
-pub const REQUIRES_PPQN_TIMING: &str = "録音にはPPQNの時間単位が必要です";
-pub const REQUIRES_A_POSITIVE_TEMPO: &str = "録音には正のtempoが必要です";
-pub const IS_EMPTY: &str = "録音が空です";
-pub const TIME_OVERFLOW: &str = "録音時間が上限を超えました";
+pub const REQUIRES_PPQN_TIMING: &str = "error_recording_ppqn";
+pub const REQUIRES_A_POSITIVE_TEMPO: &str = "error_recording_tempo";
+pub const IS_EMPTY: &str = "error_recording_empty";
+pub const TIME_OVERFLOW: &str = "error_recording_overflow";
 
 fn timing(division: u16, tempo: u32) -> Result<(), String> {
     if division == 0 || division & 0x8000 != 0 {
-        return Err(REQUIRES_PPQN_TIMING.into());
+        return Err(i18n::t(REQUIRES_PPQN_TIMING).into());
     }
     if tempo == 0 {
-        return Err(REQUIRES_A_POSITIVE_TEMPO.into());
+        return Err(i18n::t(REQUIRES_A_POSITIVE_TEMPO).into());
     }
     Ok(())
 }
@@ -44,7 +45,7 @@ pub fn repeat(
 ) -> Result<Vec<Event>, String> {
     timing(division, tempo)?;
     if notes.is_empty() {
-        return Err(IS_EMPTY.into());
+        return Err(i18n::t(IS_EMPTY).into());
     }
     let mut started = [0u64; 128];
     let mut events = vec![];
@@ -137,7 +138,7 @@ fn ticks(division: u16, tempo: u32, origin: Duration, at: Duration) -> Result<Op
     let per_quarter = u128::from(tempo) * 1000;
     u64::try_from((nanos * u128::from(division) + per_quarter / 2) / per_quarter)
         .map(Some)
-        .map_err(|_| TIME_OVERFLOW.into())
+        .map_err(|_| i18n::t(TIME_OVERFLOW).into())
 }
 
 /// Note On of `velocity`, or Note Off for 0.

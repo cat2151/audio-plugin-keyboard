@@ -1,15 +1,14 @@
 use audio_plugin_keyboard::{
     add_japanese_font,
-    catalog::{Catalog, Preparing},
+    catalog::Catalog,
     chain::Chain,
     chain_settings::PluginState,
     command_palette, default_kit,
     drum_kit::Kit,
     engine::{Engine, Output, probe::ProbeFile},
-    history,
+    history, i18n,
     keyboard::{self, Autosave, SIZE, Sent, Session, TITLE},
     native_library, pads,
-    plugin_module::open_chain,
     recording::Pad,
     resident::Link,
     startup::{self, Stage},
@@ -18,8 +17,12 @@ use audio_plugin_keyboard::{
 use eframe::egui;
 use std::path::PathBuf;
 
+#[path = "main/install.rs"]
+mod install;
 #[path = "main/patches.rs"]
 mod patches;
+#[path = "main/random.rs"]
+mod random;
 
 /// How often the UI thread drains the probe while it is enabled.
 const PROBE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
@@ -27,6 +30,10 @@ const PROBE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20)
 const TRACE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
 
 fn main() -> eframe::Result<()> {
+    if let Err(error) = i18n::initialize(&std::env::args().collect::<Vec<_>>()) {
+        eprintln!("{error}");
+        std::process::exit(2);
+    }
     startup::init(std::time::Instant::now());
     let unavailable = || eframe::Error::AppCreation("LOCALAPPDATA is unavailable".into());
     let dir = storage_paths::directory().ok_or_else(unavailable)?;
@@ -94,10 +101,7 @@ struct Keyboard {
     shown: bool,
     /// Read after the first frame, for random patches and the drum rows.
     catalog: Catalog,
-    /// The container a random patch was asked for, until the catalog is read.
-    asked: Option<usize>,
-    /// The random patch being prepared.
-    preparing: Option<Preparing>,
+    random: random::Random,
     /// The drum rows' chains opened so far for the next drum container.
     rows: Vec<Chain>,
     /// The drum rows could not play, and the error was shown.
@@ -106,12 +110,23 @@ struct Keyboard {
     kit: Option<default_kit::Creation>,
     /// The loaded kit, until a take no longer holds the containers.
     loaded_kit: Option<(PluginState, Kit)>,
+    install: install::Install,
 }
 
 impl Keyboard {
     /// Opens the selected container's instrument, then starts the stream that plays it.
     fn start(session: Session, dir: PathBuf) -> Self {
-        let mut keyboard = Self {
+        let mut keyboard = Self::silent(session, dir);
+        if let Err(error) = keyboard.start_audio() {
+            keyboard.session.fail(error);
+        }
+        keyboard.offer_surge();
+        keyboard
+    }
+
+    /// The keyboard before its stream has started.
+    fn silent(session: Session, dir: PathBuf) -> Self {
+        Self {
             engine: None,
             probe: None,
             lanes: vec![Lane::Waiting; session.containers()],
@@ -121,17 +136,13 @@ impl Keyboard {
             dir,
             shown: false,
             catalog: Catalog::default(),
-            asked: None,
-            preparing: None,
+            random: Default::default(),
             rows: vec![],
             rows_failed: false,
             kit: None,
             loaded_kit: None,
-        };
-        if let Err(error) = keyboard.start_audio() {
-            keyboard.session.fail(error);
+            install: Default::default(),
         }
-        keyboard
     }
 
     /// Opens one waiting chain per frame, the selected container's first, so the keys are
@@ -192,7 +203,7 @@ impl Keyboard {
                 self.rows.clear();
                 if !self.rows_failed {
                     self.session
-                        .fail(format!("drumの音色を開けません: {error}"));
+                        .fail(i18n::with_error("error_drum_rows", error));
                 }
                 self.rows_failed = true;
             }
@@ -210,7 +221,7 @@ impl Keyboard {
         let output = Output::open_default()?;
         let rate = output.sample_rate();
         let selected = self.session.selected();
-        let chain = open_chain(rate, self.session.patch(selected));
+        let chain = Chain::open(rate, self.session.patch(selected));
         if chain.is_ok() {
             startup::mark(Stage::FirstChainReady);
         }
@@ -246,7 +257,9 @@ impl Keyboard {
             });
             match kept {
                 Ok(number) => self.session.kept(date, number, entry, pinned),
-                Err(error) => self.session.fail(format!("履歴を保存できません: {error}")),
+                Err(error) => self
+                    .session
+                    .fail(i18n::with_error("error_history_unsaved", error)),
             }
         }
     }
@@ -282,14 +295,45 @@ impl Keyboard {
         }
     }
 
+    /// No instrument is left to open: opening one blocks the keys.
+    fn settled(&mut self) -> bool {
+        let rows = (0..self.lanes.len())
+            .any(|c| matches!(self.lanes[c], Lane::Open(_)) && self.session.drums(c));
+        (!rows || self.rows_failed)
+            && !self.lanes.contains(&Lane::Waiting)
+            && self.kit.is_none()
+            && self.loaded_kit.is_none()
+            && !self.install.reread
+            && self.spares_open()
+    }
+
+    /// Hands the notes the arpeggio played to the session, for the history.
+    fn hear_arpeggio(&mut self) {
+        let Some(container) = self.session.arpeggiating() else {
+            return;
+        };
+        let lane = self.engine.as_ref().zip(self.lane(container));
+        let played = lane.map_or(vec![], |(engine, lane)| engine.arpeggio_played(lane));
+        self.session.arpeggio_played(played);
+    }
+
     fn write_probe(&mut self, ctx: &egui::Context) {
+        if self.probe.is_none() {
+            return;
+        }
+        let settled = self.settled();
         let Some(probe) = &mut self.probe else {
             return;
         };
-        let z = self.session.pad_rect(Pad::Row { row: 0, column: 0 });
-        let written = z
-            .map(|z| z.center() * ctx.pixels_per_point())
-            .map_or(Ok(()), |c| probe.pad(c.x, c.y))
+        let places = [
+            ("pad", self.session.pad_rect(Pad::Row { row: 0, column: 0 })),
+            ("hold", self.session.arpeggio_hold_rect()),
+        ];
+        let written = places
+            .into_iter()
+            .filter_map(|(name, rect)| Some((name, rect?.center() * ctx.pixels_per_point())))
+            .try_for_each(|(name, at)| probe.place(name, at))
+            .and_then(|()| probe.settled(settled))
             .and_then(|()| probe.write());
         if let Err(error) = written {
             self.session.fail(format!("probe file: {error}"));
@@ -299,22 +343,26 @@ impl Keyboard {
     }
 }
 
-impl eframe::App for Keyboard {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+impl Keyboard {
+    fn frame(&mut self, ui: &mut egui::Ui) {
         if let Some(engine) = &mut self.engine {
             engine.pump();
             self.session.see_analysis(engine.analysis());
         }
+        self.hear_arpeggio();
         let ctx = ui.ctx().clone();
-        keyboard::frame(ui, &mut self.session);
+        if !self.install_dialog(&ctx) {
+            keyboard::frame(ui, &mut self.session);
+        }
         self.analyze();
         if self.shown {
             // After the first frame: reading the font is not on the way to the first sound.
             add_japanese_font(&ctx);
             self.open_waiting(&ctx);
+            self.reread_catalog();
             let repaint = ctx.clone();
             self.catalog.start(move || repaint.request_repaint());
-            if !self.rows_failed {
+            if !self.rows_failed && !self.install.reread {
                 self.open_rows(&ctx);
             }
         } else {
@@ -326,10 +374,12 @@ impl eframe::App for Keyboard {
         }
         self.shown = true;
         self.browse();
+        self.edit_effects();
         self.poll_player(&ctx);
         self.random(&ctx);
-        self.poll_random();
+        self.poll_random(&ctx);
         self.create_kit(&ctx);
+        self.add_spares(&ctx);
         let sent = self.session.take_sent();
         if let Some(engine) = &self.engine {
             for (container, sent) in sent {
@@ -340,6 +390,7 @@ impl eframe::App for Keyboard {
                     Sent::Word(word) => engine.send(lane, &[word]),
                     Sent::Phrase(command) => engine.phrase(lane, command),
                     Sent::Audition(command) => engine.audition(lane, command),
+                    Sent::Arpeggio(command) => engine.arpeggio(lane, command),
                 }
             }
             let (container, sweep, modulation) = self.session.modulation();
@@ -355,8 +406,15 @@ impl eframe::App for Keyboard {
             ctx.request_repaint_after(TRACE_INTERVAL);
         }
     }
+}
+
+impl eframe::App for Keyboard {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.frame(ui);
+    }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.hear_arpeggio();
         self.session.finish();
         self.session.save_layout();
         self.keep();
@@ -364,3 +422,11 @@ impl eframe::App for Keyboard {
         startup::flush();
     }
 }
+
+#[cfg(test)]
+#[path = "main/effects_native_tests.rs"]
+mod effects_native_tests;
+
+#[cfg(test)]
+#[path = "main/arpeggio_native_tests.rs"]
+mod arpeggio_native_tests;

@@ -2,7 +2,7 @@
 
 - 状態: 採用
 - 決定者: user（Rnd で plugin をランダムに選び、その中の patch をランダムに選ぶこと）。plugin を `plugin_id` で区別すること（同じ plugin の CLAP が複数入っていても1つとして数える）は AI の提案で、user が承認した
-- 関連: cat-plugin-player の ADR 0019（全候補 patch から均等に選ぶ）
+- 関連: [0011](0011-random-from-chord-role-and-spare-chains.md)（候補の範囲と予備の chain）、cat-plugin-player の ADR 0019（全候補 patch から均等に選ぶ）
 
 ## 決定
 

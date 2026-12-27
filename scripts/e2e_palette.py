@@ -2,11 +2,13 @@
 
 The exe runs with LOCALAPPDATA under target/e2e/palette (kept between runs, see e2e_launch.py);
 the layout file it writes there shows the child took the value. Keys go in by scancode, so the
-app gets both the key and its text, as from a keyboard with the IME off.
-1. At start the layout file is written and its only view is `keyboard`.
+app gets both the key and its text, as from a keyboard with the IME off, and once the app has
+settled (see e2e_keys.py).
+1. At start the layout file is written with the default layout: `chain` and `keyboard`.
 2. Ctrl+Shift+P, `piano`, Enter puts `piano` in `[root]` within a second.
 3. Ctrl+Shift+P, `rand`, Enter asks for a random patch: its plugin is saved in workspace.mid
-   (see e2e_random.py), and `z` then sounds (a peak > 0.01 within 300 ms of the press).
+   (see e2e_random.py). The Note On of `z` then reaches a chain within 300 ms of the press, and
+   a peak > 0.01 shows up within 3 s: a random patch may rise slowly, which is not the app's delay.
 4. The app is started again with the layout file holding only the settings pane in a
    `[[window]]`. In that OS window, Ctrl+Shift+P, `piano`, Enter puts `piano` in `[root]` within
    a second: the window's own palette ran `Settings: Open piano`.
@@ -14,7 +16,6 @@ app gets both the key and its text, as from a keyboard with the IME off.
    `Settings/open-piano`.
 """
 
-import ctypes
 import json
 import os
 import subprocess
@@ -36,6 +37,7 @@ from e2e_keys import (
     bring_to_front,
     key_input,
     send,
+    wait_settled,
 )
 from e2e_launch import (
     EXE,
@@ -45,9 +47,11 @@ from e2e_launch import (
     WM_CLOSE,
     find,
     forget_workspace,
+    is_default,
     layout_path,
     read_layout,
     root_views,
+    unreached,
     user32,
     wait_for,
     wait_window,
@@ -58,9 +62,10 @@ LOCAL = ROOT / "target" / "e2e" / "palette" / "local"
 PROBE = ROOT / "target" / "e2e" / "palette" / "probe.txt"
 HISTORY = LOCAL / "audio-plugin-keyboard" / "command-palette-history.json"
 WITHIN = 1.0
-READY_TIMEOUT = 15.0
+PATCH_SOUND_WITHIN = 3.0
 SETTINGS = "設定"
 FLOATING = '[root]\nview = "keyboard"\n\n[[window]]\nview = "settings"\n'
+NOTE_ON = 0x20900000
 SCAN_P = 0x19
 SCAN_ENTER = 0x1C
 SCANS = {
@@ -105,8 +110,9 @@ def in_root(view):
 
 def start():
     """The process and its keyboard window, or (process, None)."""
+    PROBE.unlink(missing_ok=True)
     env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
-    process = subprocess.Popen([str(EXE)], env=env)
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     return process, wait_window(process)
 
 
@@ -122,16 +128,13 @@ def close(process, hwnd):
 
 def first_run(pid, hwnd):
     """Steps 1 to 3; returns an error or None."""
-    if not wait_for(lambda: layout_path(LOCAL).is_file()):
-        return f"no {layout_path(LOCAL)} was written: LOCALAPPDATA did not reach the app"
     probe = Probe(PROBE)
     try:
-        deadline = time.monotonic() + READY_TIMEOUT
-        while probe.pad is None and time.monotonic() < deadline:
-            probe.lines()
-            time.sleep(0.05)
+        error = unreached(LOCAL) or probe.wait_settled()
+        if error:
+            return error
         layout = read_layout(LOCAL)
-        if root_views(layout) != ["keyboard"] or window_views(layout):
+        if not is_default(layout):
             return f"1: at start the layout is {layout}"
         print(f"1: views {root_views(layout)} in {layout_path(LOCAL)}")
         if not bring_to_front(hwnd):
@@ -155,13 +158,25 @@ def first_run(pid, hwnd):
         if probe.wait_peak(lambda p: p < QUIET, 2.0) is None:
             return "3: not silent before z"
         # A random patch may ring on for seconds after the release, so only the sound is timed.
+        pressed = time.monotonic()
         send(key_input(scan=SCAN_Z, flags=KEYEVENTF_SCANCODE))
-        sound = probe.wait_peak(lambda p: p > LOUD, SOUND_WITHIN)
+        sound = probe.wait_peak(lambda p: p > LOUD, PATCH_SOUND_WITHIN)
         time.sleep(HOLD)
         send(key_input(scan=SCAN_Z, flags=KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP))
+        note_on = next(
+            (
+                seen - pressed
+                for seen, _, w in probe.words
+                if seen > pressed and w & 0xFFF00000 == NOTE_ON and w & 0x7F
+            ),
+            None,
+        )
+        patch = e2e_random.clap_paths(LOCAL)
+        if note_on is None or note_on > SOUND_WITHIN:
+            return f"3: z: {patch}: Note On after {note_on} s, not within {SOUND_WITHIN} s of the press"
         if sound is None:
-            return f"3: z: no peak > {LOUD} within {SOUND_WITHIN * 1000:.0f} ms of the press"
-        print(f"3: z: peak > {LOUD} after {sound * 1000:.0f} ms")
+            return f"3: z: {patch}: no peak > {LOUD} within {PATCH_SOUND_WITHIN} s of the press"
+        print(f"3: z: {patch}: Note On after {note_on * 1000:.0f} ms, peak > {LOUD} after {sound * 1000:.0f} ms")
         return None
     finally:
         probe.close()
@@ -171,7 +186,9 @@ def floating_run(pid, hwnd):
     """Step 4; returns an error or None."""
     if not wait_for(lambda: find(pid, SETTINGS), 10.0):
         return f"4: no '{SETTINGS}' window: {read_layout(LOCAL)}"
-    time.sleep(0.6)
+    error = wait_settled(PROBE)
+    if error:
+        return f"4: {error}"
     layout = read_layout(LOCAL)
     if in_root("piano") or window_views(layout) != [["settings"]]:
         return f"4: at start the layout is {layout}"
@@ -206,7 +223,6 @@ def main():
     LOCAL.mkdir(parents=True, exist_ok=True)
     forget_workspace(LOCAL)
     HISTORY.unlink(missing_ok=True)
-    PROBE.unlink(missing_ok=True)
     process = None
     try:
         for run_steps in (first_run, floating_run, history_run):

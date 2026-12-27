@@ -33,6 +33,6 @@
 ## 結果
 
 - Ctrl+Shift+P で前の Container に移れなくなった（cat-smf-editor の Virtual MIDI keyboard とは違う）。
-- Ctrl+T・Ctrl+X で開く player の browser の中の操作は、この palette からは実行できない（browser では player 自身の palette を使う）。
+- Ctrl+T や effect の列から開く player の browser の中の操作は、この palette からは実行できない（browser では player 自身の palette を使う）。
 - 効果の無い操作（音域が上限など）も arm には当たるので受理として履歴に残る。実行して意味の無い候補は使えない条件で出さないことで補う。
 - native の float 窓で palette が開いて実行できることは、実 exe の E2E（`scripts/e2e_palette.py`）でしか確かめられない。headless では float 窓は本体に埋め込まれ、本体の palette がその窓の候補を出す。

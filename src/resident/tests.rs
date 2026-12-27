@@ -183,6 +183,37 @@ fn a_selection_for_an_earlier_browser_is_refused_without_applying() {
 }
 
 #[test]
+fn a_browser_for_an_effect_that_changed_places_is_refused_until_asked_for_again() {
+    let target = Open::Effect {
+        track: 0,
+        slot: Some(1),
+    };
+    let (mut link, mut player) = connected(target);
+    link.effects_moved(1);
+    let shared = player.select(target, plugin(), b"x");
+    applied(&mut link, |_, _, _| Ok(()));
+    assert_eq!(player.receive(), ToPlayer::Applied(Ok(())));
+    drop(shared);
+    link.effects_moved(0);
+    let shared = player.select(target, plugin(), b"x");
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        link.poll(&ctx, |_, _, _| panic!("applied to another effect"));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let ToPlayer::Applied(Err(error)) = player.receive() else {
+        panic!("not refused");
+    };
+    assert!(error.contains("選択先が変わった"), "{error}");
+    drop(shared);
+    link.show(target).unwrap();
+    assert_eq!(player.receive(), ToPlayer::Open(target));
+    let _shared = player.select(target, plugin(), b"x");
+    applied(&mut link, |_, _, _| Ok(()));
+}
+
+#[test]
 fn a_closed_browser_and_a_gone_player_are_told() {
     let target = Open::Patch { track: 0 };
     let (mut link, mut player) = connected(target);

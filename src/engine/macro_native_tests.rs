@@ -114,3 +114,62 @@ fn sweep(loaded: &crate::catalog::Loaded, instrument: crate::instrument_macros::
     assert!(report(&again).iter().all(|&n| n >= 3), "{again:?}");
     reader.deliver(&mut engine, lane, keys::word(60, 0));
 }
+
+#[test]
+#[ignore = "requires cmrt's patch catalog, Six Sines and default audio output; emits audio"]
+fn a_held_note_sounds_again_after_the_first_macro_sweep_binds() {
+    native(held_through_binding);
+}
+
+/// Starts the first Macro sweep under a held note and prints how long the output was silent.
+fn held_through_binding() {
+    let (display, patch) = crate::catalog::native_tests::macro_patch(
+        &crate::catalog::load().unwrap(),
+        crate::instrument_macros::Instrument::SixSines,
+    );
+    let output = Output::open_default().unwrap();
+    let probe = Arc::new(Probe::default());
+    let mut engine = Engine::start(&output, Some(probe.clone()), Default::default()).unwrap();
+    let lane = engine.open(&patch).unwrap();
+    let mut reader = Reader {
+        probe: probe.clone(),
+        read: 0,
+        pending: Default::default(),
+    };
+    reader.deliver(&mut engine, lane, keys::word(60, 100));
+    let loud = |r: &Record| matches!(r, Record::Peak { peak, .. } if *peak > 0.01);
+    reader
+        .wait_for(&mut engine, Duration::from_secs(2), loud)
+        .expect("the note stayed silent");
+    let mut sweeps = [None; crate::keyboard::macros::MACROS];
+    for row in crate::keyboard::macros::rows(&patch) {
+        sweeps[row.number - 1] = Some((row.target, Instant::now()));
+    }
+    let mut read = reader.read;
+    let binding = Instant::now();
+    engine.macros(lane, sweeps).unwrap();
+    let held = binding.elapsed();
+    let mut records = vec![];
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        engine.pump();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    probe.drain(&mut read, |r| records.push(r));
+    assert!(!records.iter().any(|r| matches!(r, Record::Lost(_))));
+    let (mut longest, mut quiet_since, mut last) = (0, None, 0.0);
+    for record in records {
+        if let Record::Peak { micros, peak } = record {
+            if peak < 0.001 {
+                longest = longest.max(micros - *quiet_since.get_or_insert(micros));
+            } else {
+                quiet_since = None;
+            }
+            last = peak;
+        }
+    }
+    println!("{display}: the UI thread was held {held:?}, the output silent {longest} us");
+    assert!(last > 0.001, "the held note never came back");
+    assert_eq!(engine.macro_failure(), None);
+    reader.deliver(&mut engine, lane, keys::word(60, 0));
+}

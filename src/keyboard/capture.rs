@@ -3,6 +3,7 @@
 use super::{DIVISION, Session};
 use crate::{
     history::{Entry, Kind},
+    i18n,
     recording::capture::{self, Phrase},
 };
 use std::time::Duration;
@@ -13,10 +14,15 @@ const GAP: u64 = 2_000;
 /// Notes that started at `velocity`, or stopped for 0, by the keys.
 pub(super) fn record(s: &mut Session, pitches: &[u8], velocity: u8, at: Duration) {
     let at = at.as_millis() as u64;
-    let container = Some(s.selected as u64);
     for &pitch in pitches {
-        s.phrases.key(at, pitch, velocity, container, GAP);
+        key(s, s.selected, pitch, velocity, at);
     }
+}
+
+/// A note of `container` that started at `velocity`, or stopped for 0, at `at` milliseconds.
+pub(super) fn key(s: &mut Session, container: usize, pitch: u8, velocity: u8, at: u64) {
+    let container = Some(container as u64);
+    s.phrases.key(at, pitch, velocity, container, GAP);
 }
 
 /// A phrase goes on that silence has not ended yet.
@@ -38,10 +44,16 @@ pub(super) fn flush(s: &mut Session, all: bool) {
         s.phrases.take(now, GAP)
     };
     for phrase in phrases {
-        match entry(s, &phrase) {
-            Ok(entry) => s.entries.push(entry),
-            Err(error) => s.error = Some(error),
-        }
+        hand(s, &phrase);
+        super::repeat::ended(s, phrase);
+    }
+}
+
+/// Hands `phrase` to the history.
+pub(super) fn hand(s: &mut Session, phrase: &Phrase) {
+    match entry(s, phrase) {
+        Ok(entry) => s.entries.push(entry),
+        Err(error) => s.error = Some(error),
     }
 }
 
@@ -61,7 +73,10 @@ fn entry(s: &Session, phrase: &Phrase) -> Result<Entry, String> {
         .collect();
     let (events, length) = capture::events(DIVISION, tempo, phrase, &controls)?;
     let index = phrase.container.map_or(s.selected, |c| c as usize);
-    let sound = s.sounds.get(index).ok_or("phraseのcontainerがありません")?;
+    let sound = s
+        .sounds
+        .get(index)
+        .ok_or_else(|| i18n::t("error_phrase_container"))?;
     Ok(Entry {
         kind: Kind::Phrase,
         container: sound.name.clone(),

@@ -1,9 +1,10 @@
 //! Auditions: an entry plays once on a container's instrument, then after a silent measure
 //! the entry played after it, until the last.
-use super::{Browser, DIVISION, Sent, Session, TITLE};
+use super::{Browser, DIVISION, Sent, Session, arpeggio};
 use crate::{
     engine::phrase::{Command, Notes},
     history::Entry,
+    i18n::{render, t},
     recording,
 };
 use std::time::Duration;
@@ -107,9 +108,13 @@ pub(super) fn stop(s: &mut Session) {
     }
 }
 
-/// Auditions the selected row from now.
+/// Auditions the selected row from now. A held arpeggio would sound over it, and Esc here
+/// closes the pane instead of stopping it.
 pub(super) fn audition(s: &mut Session) {
     stop(s);
+    if arpeggio::holds(s) {
+        arpeggio::stop(s);
+    }
     let Some(row) = s
         .history
         .as_ref()
@@ -149,12 +154,20 @@ fn caption(s: &Session) -> Option<String> {
     }
     let next = b.rows[next(b, p.row)?].number;
     let wait = (p.end.saturating_sub(elapsed).as_secs_f64().ceil() as u64).max(1);
-    Some(format!("#{number} to #{next} wait {wait}"))
+    Some(render(
+        "history_waiting",
+        &[
+            ("number", number.to_string()),
+            ("next", next.to_string()),
+            ("seconds", wait.to_string()),
+        ],
+    ))
 }
 
 /// The tab title, with the audition's caption.
 pub(in crate::keyboard) fn title(s: &Session) -> String {
-    caption(s).map_or_else(|| TITLE.into(), |c| format!("{TITLE} · {c}"))
+    let name = t("pane_history");
+    caption(s).map_or_else(|| name.into(), |c| format!("{name} · {c}"))
 }
 
 /// The row of `rows` playing and how far it has come, from 0 to 1.

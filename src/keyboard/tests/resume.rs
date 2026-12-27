@@ -46,7 +46,7 @@ fn a_saved_session_resumes_the_same() {
     assert_eq!(r.containers(), 2);
     assert_eq!(r.selected(), 1);
     assert!(r.settings().drums);
-    assert_eq!(r.settings().velocity, Velocity::V100);
+    assert_eq!(r.settings().velocity, Velocity::Fixed(100));
     // The drum container plays its kick, and container 0 its triads.
     let ctx = egui::Context::default();
     run(&ctx, &mut r, vec![], true);
@@ -69,6 +69,15 @@ fn a_saved_session_resumes_the_same() {
 }
 
 #[test]
+fn a_velocity_dragged_on_the_bar_resumes() {
+    let dir = scratch("resume-velocity");
+    let (_, mut s) = open();
+    s.settings_mut().velocity = Velocity::Fixed(89);
+    Autosave::new(dir.clone()).follow(&mut s, true);
+    assert_eq!(resumed(&dir).settings().velocity, Velocity::Fixed(89));
+}
+
+#[test]
 fn unreadable_files_start_a_new_session() {
     let dir = scratch("resume-unreadable");
     std::fs::write(workspace::containers_path(&dir), b"MThd broken").unwrap();
@@ -81,7 +90,7 @@ fn unreadable_files_start_a_new_session() {
     assert_eq!(r.sound().name, "Init Saw");
     assert_eq!(
         r.dock.panes(),
-        [crate::keyboard::dock::Pane::Keyboard],
+        DEFAULT,
         "the piano starts closed with a new keyboard"
     );
 }

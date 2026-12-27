@@ -84,8 +84,8 @@ pub(super) fn click(ctx: &egui::Context, s: &mut Session, at: egui::Pos2) {
 #[test]
 fn ctrl_comma_and_ctrl_period_toggle_the_panes_from_the_keyboard() {
     let (ctx, mut s) = open();
-    // Both start closed; the piano is only for when it is asked for.
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    // The settings and the piano start closed; the piano is only for when it is asked for.
+    assert_eq!(s.dock.panes(), DEFAULT);
     run(
         &ctx,
         &mut s,
@@ -97,7 +97,7 @@ fn ctrl_comma_and_ctrl_period_toggle_the_panes_from_the_keyboard() {
     settings_keys(&mut s, &[(Key::Period, Modifiers::CTRL)]);
     assert!(!s.dock.has(Pane::Piano));
     settings_keys(&mut s, &[(Key::Escape, Modifiers::NONE)]);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    assert_eq!(s.dock.panes(), DEFAULT);
     assert!(words(&mut s).is_empty());
 }
 
@@ -125,12 +125,13 @@ fn ctrl_period_opens_the_piano_below_the_keyboard_and_z_lights_its_c4() {
     let grown = egui::vec2(piano::SIZE.x, SIZE.y + 1.0 + piano::SIZE.y + TAB_BAR);
     assert_eq!(window_size(&ctx), grown);
     run(&ctx, &mut s, vec![], true);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard, Pane::Piano]);
+    assert_eq!(s.dock.panes(), WITH_PIANO);
     assert_ne!(s.dock.group(Pane::Keyboard), s.dock.group(Pane::Piano));
     let (keyboard, below) = (group(&s, Pane::Keyboard), group(&s, Pane::Piano));
     assert!(below.top() >= keyboard.bottom(), "{keyboard:?} {below:?}");
     // The pads keep their room.
-    assert!((keyboard.height() - SIZE.y).abs() < 1.0, "{keyboard:?}");
+    let room = Pane::Keyboard.room().y;
+    assert!((keyboard.height() - room).abs() < 1.0, "{keyboard:?}");
     let output = run(&ctx, &mut s, vec![press(Key::Z)], true);
     assert_eq!(words(&mut s), [word(60, 80)]);
     let keys = white_keys(&output);
@@ -143,7 +144,7 @@ fn ctrl_period_opens_the_piano_below_the_keyboard_and_z_lights_its_c4() {
     assert_eq!(lit, [23]);
     run(&ctx, &mut s, vec![release(Key::Z)], true);
     run(&ctx, &mut s, ctrl(Key::Period), true);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    assert_eq!(s.dock.panes(), DEFAULT);
     run(&ctx, &mut s, vec![], true);
     assert_eq!(window_size(&ctx).y, SIZE.y);
 }
@@ -184,7 +185,7 @@ fn ctrl_comma_opens_the_settings_on_the_right_leaving_the_keys_to_the_pads() {
 }
 
 /// The middles of the tab close buttons painted, each drawn as two crossed lines.
-fn crosses(output: &egui::FullOutput) -> Vec<egui::Pos2> {
+pub(super) fn crosses(output: &egui::FullOutput) -> Vec<egui::Pos2> {
     let mut middles: Vec<_> = (output.shapes.iter())
         .filter_map(|c| match &c.shape {
             egui::Shape::LineSegment { points: [a, b], .. } if a.x != b.x && a.y != b.y => {
@@ -200,15 +201,20 @@ fn crosses(output: &egui::FullOutput) -> Vec<egui::Pos2> {
 #[test]
 fn only_the_keyboard_tab_has_no_close_button() {
     let (ctx, mut s) = open();
-    assert!(crosses(&run(&ctx, &mut s, vec![], true)).is_empty());
+    let output = run(&ctx, &mut s, vec![], true);
+    let [chain] = crosses(&output)[..] else {
+        panic!("{:?}", crosses(&output));
+    };
+    assert!(group(&s, Pane::Chain).contains(chain), "{chain:?}");
     run(&ctx, &mut s, ctrl(Key::Comma), true);
     let output = run(&ctx, &mut s, vec![], true);
     let crosses = crosses(&output);
     let settings = group(&s, Pane::Settings);
-    assert_eq!(crosses.len(), 1, "{crosses:?}");
-    assert!(settings.contains(crosses[0]), "{crosses:?} {settings:?}");
-    click(&ctx, &mut s, crosses[0]);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    assert_eq!(crosses.len(), 2, "{crosses:?}");
+    let cross = crosses.iter().find(|c| settings.contains(**c));
+    let cross = *cross.unwrap_or_else(|| panic!("{crosses:?} {settings:?}"));
+    click(&ctx, &mut s, cross);
+    assert_eq!(s.dock.panes(), DEFAULT);
     run(&ctx, &mut s, vec![], true);
     assert_eq!(window_size(&ctx).x, SIZE.x);
 }
@@ -290,7 +296,7 @@ fn dim_rows_are_drawn_weak_and_the_loop_length_adds_a_row() {
 }
 
 #[test]
-fn the_reset_row_leaves_the_keyboard_alone_in_a_window_of_its_size() {
+fn the_reset_row_brings_back_the_default_layout_in_a_window_of_its_size() {
     let (ctx, mut s) = open();
     run(
         &ctx,
@@ -304,7 +310,7 @@ fn the_reset_row_leaves_the_keyboard_alone_in_a_window_of_its_size() {
     settings_keys(&mut s, &[DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, DOWN]);
     assert_eq!(s.item, Item::ResetPlaces);
     settings_keys(&mut s, &[(Key::Enter, Modifiers::NONE)]);
-    assert_eq!(s.dock.panes(), [Pane::Keyboard]);
+    assert_eq!(s.dock.panes(), DEFAULT);
     run(&ctx, &mut s, vec![], true);
     assert_eq!(window_size(&ctx), SIZE);
 }

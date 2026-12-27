@@ -1,9 +1,9 @@
 //! Playing: keys and the mouse sound pads; arrows move the range, Tab the mode; Rec records
 //! takes until Stop or Esc commits them.
 use super::{
-    DIVISION, Sent, Session, capture,
+    DIVISION, Sent, Session, arpeggio, capture,
     dock::{self, Host, Pane},
-    history_window, phrase, settings_window, setup, sounds,
+    effects, history_window, phrase, settings_window, setup, sounds,
     window::Pointer,
 };
 use crate::{
@@ -29,6 +29,12 @@ fn send(s: &mut Session, result: Result<Vec<u8>, String>, velocity: u8, at: Dura
         Ok(pitches) => {
             // Before the keys, so a replaced Loop's Note Off cannot cut a key of its pitch.
             phrase::heard(s, &pitches, velocity, at);
+            if !pitches.is_empty() {
+                super::repeat::heard(s, velocity);
+            }
+            if arpeggio::on(s) {
+                return arpeggio::heard(s, &pitches, velocity);
+            }
             capture::record(s, &pitches, velocity, at);
             let sound = s.selected;
             s.words.extend(
@@ -106,12 +112,22 @@ fn octave(s: &mut Session, up: bool) {
     }
 }
 
-/// Leaves the playing container with its keys released; its instrument goes on.
+/// Leaves the playing container with its keys released and its arpeggio stopped; its instrument
+/// goes on.
 pub(super) fn leave(s: &mut Session) {
     let at = s.clock.elapsed();
     let released = s.recorder.release_all(at);
     send(s, released, 0, at);
+    arpeggio::stop(s);
     s.mouse = [None; 2];
+}
+
+impl Session {
+    /// Releases every held pad and stops the arpeggio, for a caller that stops drawing the
+    /// keyboard.
+    pub fn release_pads(&mut self) {
+        leave(self);
+    }
 }
 
 /// Free starts the clock now. Loop asks the audio thread's first click for one measure of
@@ -203,13 +219,15 @@ pub(super) fn suspend(s: &mut Session) {
 pub(super) fn window_key(s: &mut Session, key: Key, modifiers: Modifiers) -> bool {
     let ctrl = matches(modifiers, Modifiers::CTRL);
     let ctrl_shift = matches(modifiers, Modifiers::CTRL | Modifiers::SHIFT);
-    // Simple reaches no other container and no Loop.
-    if !s.full()
-        && matches!(
-            (key, ctrl, ctrl_shift),
-            (Key::N, _, true) | (Key::E | Key::Enter, true, _)
-        )
-    {
+    // Simple reaches no other container and no Loop; its Ctrl+E is the repeat. Full has no
+    // arpeggio.
+    let elsewhere = match key {
+        Key::N if ctrl_shift => !s.full(),
+        Key::Enter if ctrl => !s.full(),
+        Key::A if ctrl => s.full(),
+        _ => false,
+    };
+    if elsewhere {
         return false;
     }
     match key {
@@ -217,15 +235,17 @@ pub(super) fn window_key(s: &mut Session, key: Key, modifiers: Modifiers) -> boo
         Key::F1 | Key::Questionmark => super::help::summon(s),
         Key::F2 => super::random(s),
         // The Full view has no Macro rows.
-        Key::F3 if !super::macros::toggle_all(s) => return false,
+        Key::F3 if !super::macros::toggle_auto(s) => return false,
         Key::F3 => {}
         Key::Comma if ctrl => dock::toggle(s, Pane::Settings, false),
-        Key::E if ctrl => phrase::toggle(s),
+        Key::E if ctrl && s.full() => phrase::toggle(s),
+        Key::E if ctrl => super::repeat::toggle(s),
+        Key::A if ctrl => arpeggio::toggle(s),
         Key::Enter if ctrl => phrase::keep(s),
         Key::Period if ctrl => dock::toggle(s, Pane::Piano, false),
         Key::J if ctrl => dock::toggle(s, Pane::History, true),
         Key::T if ctrl => super::browse(s, super::Browse::Patch),
-        Key::X if ctrl => super::browse(s, super::Browse::Effect),
+        Key::X if ctrl => effects::take(s),
         Key::F6 if matches(modifiers, Modifiers::NONE) => s.dock.step(false),
         Key::F6 if matches(modifiers, Modifiers::SHIFT) => s.dock.step(true),
         Key::F6 if ctrl => s.dock.fold_focused(),
@@ -257,7 +277,7 @@ fn window_keys(s: &mut Session, events: &[egui::Event]) {
 }
 
 /// Releases the pads the keys hold; a pad held by the mouse follows the mouse.
-fn release_keys(s: &mut Session, at: Duration) {
+pub(super) fn release_keys(s: &mut Session, at: Duration) {
     let keys: Vec<Pad> = s
         .recorder
         .held_pads()
@@ -279,20 +299,22 @@ fn unfocus_widgets(ctx: &egui::Context) {
     });
 }
 
-/// Space is held for the pads of the window `host`: not for an open menu or the finder.
+/// Space is held for the pads of the window `host`: not for an open menu, the finder or the
+/// layout list.
 /// The open palette hides it from the panes by itself.
 pub(super) fn space_held(ctx: &egui::Context, s: &Session, host: Host) -> bool {
     s.key_window == Some(host)
         && !egui::Popup::is_any_open(ctx)
         && !s.dock.finding()
+        && !s.picker.active()
         && ctx.input(|i| i.key_down(Key::Space) && matches(i.modifiers, Modifiers::NONE))
 }
 
 /// Reads this frame's keys of the window `host` into its focused pane. The pads the keys hold
 /// are released when the window that holds them loses the focus, or its keys go to no pads.
 pub(super) fn process(ctx: &egui::Context, s: &mut Session, host: Host) {
-    // An open menu or the finder owns the keys.
-    if egui::Popup::is_any_open(ctx) || s.dock.finding() {
+    // An open menu, the finder or the layout list owns the keys.
+    if egui::Popup::is_any_open(ctx) || s.dock.finding() || s.picker.active() {
         suspend(s);
         return;
     }
@@ -308,16 +330,14 @@ pub(super) fn process(ctx: &egui::Context, s: &mut Session, host: Host) {
         if s.key_window == Some(host) {
             release_keys(s, at);
             s.key_window = None;
+            effects::unfocused(s);
         }
         return;
     }
     s.dock.enter(host);
     let pane = s.dock.focused_in(host);
-    let pads = matches!(
-        pane,
-        Some(Pane::Keyboard | Pane::Piano | Pane::Oscilloscope | Pane::Lissajous | Pane::Spectrum)
-    )
-    .then_some(host);
+    effects::focused(s, pane);
+    let pads = pane.is_some_and(Pane::plays).then_some(host);
     // A key release goes to the focused pane, so keys held elsewhere would never be released.
     if s.key_window != pads {
         release_keys(s, at);
@@ -330,9 +350,7 @@ pub(super) fn process(ctx: &egui::Context, s: &mut Session, host: Host) {
     match pane {
         Some(Pane::Settings) => return settings_window::keys(s, &events),
         Some(Pane::History) => return history_window::keys(ctx, s, &events),
-        Some(
-            Pane::Keyboard | Pane::Piano | Pane::Oscilloscope | Pane::Lissajous | Pane::Spectrum,
-        ) => {}
+        Some(_) => {}
         None => return window_keys(s, &events),
     }
     // The open palette's search field keeps its focus.
@@ -353,6 +371,12 @@ pub(super) fn process(ctx: &egui::Context, s: &mut Session, host: Host) {
         else {
             continue;
         };
+        if s.effect_keys.held() {
+            if pressed && !effects::press(s, key, repeat, modifiers) && !repeat {
+                window_key(s, key, modifiers);
+            }
+            continue;
+        }
         let plain = matches(modifiers, Modifiers::NONE);
         // Simple records no take.
         let full = s.full();
@@ -364,6 +388,7 @@ pub(super) fn process(ctx: &egui::Context, s: &mut Session, host: Host) {
                 Key::Escape if matches(modifiers, Modifiers::SHIFT) && full => discard(s, at),
                 // Unlike the editor's keyboard, Esc never closes: this window is the app.
                 Key::Escape if s.armed() => end(s, at),
+                Key::Escape if plain && arpeggio::holds(s) => arpeggio::stop(s),
                 Key::Space if plain && full => arm(s, at),
                 Key::Space if plain => super::random(s),
                 Key::Space if matches(modifiers, Modifiers::SHIFT) && s.armed() => end(s, at),

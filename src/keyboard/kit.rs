@@ -4,6 +4,7 @@ use super::{Session, play};
 use crate::{
     chain_settings::{PluginState, Settings as Patch},
     drum_kit::Kit,
+    i18n,
     recording::{Mode, Pad},
     resident_ipc::Open,
 };
@@ -118,7 +119,10 @@ pub(super) fn chosen(
     if kit.layer != layer.unwrap_or(1) {
         return Err("Kit layer mismatch".into());
     }
-    let sound = s.sounds.get(track).ok_or("containerがありません")?;
+    let sound = s
+        .sounds
+        .get(track)
+        .ok_or_else(|| i18n::t("error_no_container"))?;
     let old = sound.kit.as_ref().ok_or("Kit was removed")?;
     kit.rows = old.rows.clone();
     kit.muted = old.muted.clone();

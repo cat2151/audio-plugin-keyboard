@@ -81,7 +81,8 @@ pub(super) fn load(ctx: &egui::Context) -> History {
         Err(e) => Err(e.to_string()),
     };
     result.unwrap_or_else(|e| {
-        error(ctx, format!("Cannot read {}: {e}", path.display()));
+        let values = [("path", path.display().to_string()), ("error", e)];
+        error(ctx, crate::i18n::render("palette_unreadable", &values));
         History {
             unreadable: true,
             ..Default::default()
@@ -102,6 +103,7 @@ pub(super) fn save(ctx: &egui::Context, history: &History) {
         .map_err(|e| e.to_string())
         .and_then(|bytes| crate::workspace::replace(&path, &bytes));
     if let Err(e) = result {
-        error(ctx, format!("Cannot save {}: {e}", path.display()));
+        let values = [("path", path.display().to_string()), ("error", e)];
+        error(ctx, crate::i18n::render("palette_unsaved", &values));
     }
 }

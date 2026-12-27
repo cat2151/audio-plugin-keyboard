@@ -10,6 +10,7 @@ use crate::{
     resident_ipc::Open,
 };
 use eframe::egui;
+use requests::{Browse, DRUM_PATCHES, KIT_PATCHES, browse, random};
 use sounds::Sound;
 use std::{
     path::PathBuf,
@@ -18,9 +19,11 @@ use std::{
 };
 
 mod analysis_panes;
+mod arpeggio;
 mod capture;
 mod choices;
 mod dock;
+mod effects;
 mod help;
 mod history_window;
 mod kit;
@@ -31,6 +34,8 @@ mod panel;
 mod phrase;
 mod piano;
 mod play;
+mod repeat;
+mod requests;
 mod resume;
 mod settings_window;
 mod setup;
@@ -40,6 +45,8 @@ mod view;
 pub mod window;
 
 pub use dock::SIZE;
+pub use effects::EffectEdit;
+pub use help::contents as help_contents;
 pub use resume::{Autosave, Status};
 pub use window::TITLE;
 
@@ -57,6 +64,7 @@ pub enum Sent {
     Phrase(Command),
     /// The history entry the container's instrument auditions.
     Audition(Command),
+    Arpeggio(crate::engine::arpeggio::Command),
 }
 
 pub struct Session {
@@ -86,6 +94,17 @@ pub struct Session {
     macro_sweeps: [Option<Instant>; macros::MACROS],
     /// Where each stopped sweep left its Macro; the patch's own value until a sweep stops.
     macro_held: [Option<u8>; macros::MACROS],
+    /// Every row sweeps once it is read; on at startup.
+    macro_auto: bool,
+    /// The Simple view's repeat checkbox.
+    repeat: bool,
+    /// The last phrase that ended, which repeat plays.
+    last_phrase: Option<crate::recording::capture::Phrase>,
+    /// The container whose lane repeats the last phrase.
+    repeating: Option<usize>,
+    /// Milliseconds of rest after the repeated phrase's last release.
+    rest: u16,
+    arpeggio: arpeggio::Arpeggio,
     /// Loop length, also remembered while the range is free.
     measures: u16,
     /// Selected row of the settings.
@@ -94,6 +113,8 @@ pub struct Session {
     dock: dock::Layout,
     /// Where the layout is kept; without it the layout is not saved.
     layout_file: Option<dock::LayoutFile>,
+    /// The list of layouts to choose from, while it is open.
+    picker: dock::Picker,
     help: help::Help,
     /// The history pane, while it is open.
     history: Option<history_window::Browser>,
@@ -115,8 +136,14 @@ pub struct Session {
     words: Vec<(usize, Sent)>,
     /// The browser asked for since the caller last took it.
     browse: Option<Browse>,
+    /// The container and the change of its effects asked for since the caller last took it.
+    effect_edit: Option<(usize, EffectEdit)>,
+    effect_row: effects::Row,
+    effect_keys: effects::Keys,
     /// A random patch was asked for since the caller last took it.
     random: bool,
+    /// What a random patch waits for, shown over the pads meanwhile.
+    waiting: Option<String>,
     /// A Drum Kit container was asked for since the caller last took it.
     kit_asked: bool,
     /// Counts the kit browsers asked for, so a selection for an earlier one is refused.
@@ -146,10 +173,17 @@ impl Session {
             macro_rows: None,
             macro_sweeps: [None; macros::MACROS],
             macro_held: [None; macros::MACROS],
+            macro_auto: true,
+            repeat: false,
+            last_phrase: None,
+            repeating: None,
+            rest: repeat::REST,
+            arpeggio: arpeggio::Arpeggio::default(),
             measures: 4,
             item: setup::Item::Range,
             dock: dock::Layout::default(),
             layout_file: None,
+            picker: dock::Picker::default(),
             help: help::Help::default(),
             history: None,
             analysis: analysis_panes::Seen::default(),
@@ -161,7 +195,11 @@ impl Session {
             route: None,
             words: vec![],
             browse: None,
+            effect_edit: None,
+            effect_row: effects::Row::default(),
+            effect_keys: effects::Keys::default(),
             random: false,
+            waiting: None,
             kit_asked: false,
             kit_request: 0,
             pads: vec![],
@@ -172,6 +210,10 @@ impl Session {
     /// Shown on the window's last line.
     pub fn fail(&mut self, error: String) {
         self.error = Some(error);
+    }
+
+    pub fn clear_error(&mut self) {
+        self.error = None;
     }
 
     /// How many containers there are; the words of each address it by its index.
@@ -187,17 +229,6 @@ impl Session {
     /// The metronome the engine mixes in.
     pub fn click(&self) -> Arc<Click> {
         self.click.clone()
-    }
-
-    /// A pane that shows the analysis of the output is open; the caller keeps the analysis
-    /// running meanwhile.
-    pub fn analyzing(&self) -> bool {
-        analysis_panes::wanted(self)
-    }
-
-    /// The analysis the panes draw from now on; none while it is stopped.
-    pub fn see_analysis(&mut self, scope: Option<&crate::scope::Scope>) {
-        analysis_panes::see(self, scope);
     }
 
     /// The phrases and takes that ended since the last call, for the history.
@@ -224,10 +255,14 @@ impl Session {
         self.dock.main
     }
 
-    /// Writes the layout, at exit.
+    /// Keeps the layout in the layout history and writes it, at exit; an open layout list is
+    /// cancelled first.
     pub fn save_layout(&mut self) {
-        if let Some(file) = &mut self.layout_file {
-            file.save(&self.dock);
+        dock::picker::cancel(self, None);
+        if let Some(file) = &mut self.layout_file
+            && let Err(error) = file.finish(&self.dock)
+        {
+            eprintln!("{error}");
         }
     }
 
@@ -239,7 +274,9 @@ impl Session {
 
     /// Ends what is being played, at exit: a phrase goes on, a take is committed.
     pub fn finish(&mut self) {
-        play::close(self, self.clock.elapsed());
+        let at = self.clock.elapsed();
+        arpeggio::finish(self, at);
+        play::close(self, at);
     }
 
     /// What was sent since the last call, each with its container's index.
@@ -253,19 +290,9 @@ impl Session {
         let sent = self.take_sent().into_iter();
         sent.filter_map(|(i, sent)| match sent {
             Sent::Word(word) => Some((i, word)),
-            Sent::Phrase(_) | Sent::Audition(_) => None,
+            _ => None,
         })
         .collect()
-    }
-
-    /// The browser asked for since the last call, for the selected container; a kit
-    /// container's patches are its kits.
-    pub fn take_browse(&mut self) -> Option<Open> {
-        let track = self.selected;
-        match self.browse.take()? {
-            Browse::Patch => kit::browser(self).or(Some(Open::Patch { track })),
-            Browse::Effect => Some(Open::Effect { track, slot: None }),
-        }
     }
 
     /// A Drum Kit container was asked for since the last call.
@@ -284,9 +311,19 @@ impl Session {
         }
     }
 
-    /// The container a random patch was asked for since the last call.
-    pub fn take_random(&mut self) -> Option<usize> {
-        std::mem::take(&mut self.random).then_some(self.selected)
+    /// Shows `waiting` over the pads from the next frame on, or nothing.
+    pub fn wait_for(&mut self, waiting: Option<String>) {
+        self.waiting = waiting;
+    }
+
+    /// Nothing the hands do would be late if the next frame took long: no take, no Loop being
+    /// captured, and the last phrase has ended.
+    pub fn resting(&self) -> bool {
+        !self.armed()
+            && !phrase::capturing(self)
+            && self.recorder.held_pads().next().is_none()
+            && !capture::pending(self)
+            && self.mouse.iter().all(Option::is_none)
     }
 
     /// The pads of `container` play the four drum rows.
@@ -322,6 +359,7 @@ impl Session {
 
     /// Plays `patch` in `container`; the Macros stop and follow the new patch.
     pub fn set_patch(&mut self, container: usize, patch: Patch) {
+        effects::patched(self, container, patch.effects.len());
         self.sounds[container].patch = patch;
         macros::forget(self);
     }
@@ -360,13 +398,14 @@ impl Session {
     }
 
     /// Something here changes with the clock rather than with input: a take counting in or
-    /// recording, a Loop capturing or repeating, keys held, keys not yet in the history, or a
-    /// CC1 or Macro sweep running.
+    /// recording, a Loop capturing or repeating, keys held, keys not yet in the history, an
+    /// arpeggio reporting its notes, or a CC1 or Macro sweep running.
     fn ticking(&self) -> bool {
         self.armed()
             || phrase::moving(self)
             || self.recorder.held_pads().next().is_some()
             || capture::pending(self)
+            || self.arpeggiating().is_some()
             || self.mouse.iter().any(Option::is_some)
             || self.sweep.is_some()
             || self.sweeping_macros()
@@ -374,41 +413,10 @@ impl Session {
     }
 }
 
-/// The player's browsers the keyboard opens.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Browse {
-    Patch,
-    Effect,
-}
-
-/// The drum rows play the catalog's drum patches; nothing else is chosen for them.
-const DRUM_PATCHES: &str = "Drumのcontainerの音色は行ごとに決まっていて、変えられません";
-/// A kit's instrument comes with the names of its notes.
-const KIT_PATCHES: &str = "Drum kitのcontainerの音色はkitのbrowserで選びます";
-
-/// Asks for `browse` on the selected container.
-fn browse(s: &mut Session, browse: Browse) {
-    if s.sound().drums {
-        s.fail(DRUM_PATCHES.into());
-    } else {
-        s.browse = Some(browse);
-    }
-}
-
-/// Asks for a random patch on the selected container.
-fn random(s: &mut Session) {
-    if s.sound().drums {
-        s.fail(DRUM_PATCHES.into());
-    } else if s.sound().kit.is_some() {
-        s.fail(KIT_PATCHES.into());
-    } else {
-        s.random = true;
-    }
-}
-
 /// Reads this frame's input, then draws the window.
 pub fn frame(ui: &mut egui::Ui, s: &mut Session) {
     let ctx = ui.ctx().clone();
+    arpeggio::follow(s);
     play::advance(s);
     history_window::advance(s);
     palette::advance(s);
@@ -421,7 +429,9 @@ pub fn frame(ui: &mut egui::Ui, s: &mut Session) {
     let suspended = palette::begin(&ctx, s, host);
     play::process(&ctx, s, host);
     sweep::follow(s, s.clock.elapsed());
+    dock::picker::show(&ctx, s);
     dock::show(ui, s);
+    arpeggio::follow(s);
     sounds::creation(&ctx, s);
     help::show(&ctx, s);
     palette::end(&ctx, s, suspended);

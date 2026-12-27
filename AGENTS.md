@@ -7,3 +7,9 @@
 - もしrelease build時にビルド対象アプリが起動中のせいでrelease buildが落ちたら、アプリをkillしてrelease buildをしなおすこと
 - 仕様の基準は cat-smf-editor の Virtual MIDI keyboard（見た目と挙動を元のまま再現する）。違えるときは理由を `docs/adr/` に書く
 - E2E（`scripts/e2e_*.py`）は `LOCALAPPDATA` を `target/e2e/` の下に向けて起動し、作者の実データを読み書きしない。起動した exe は必ず終了させる
+  - 例外: `e2e_keys.py` の `--resident` と `--kit` が起動する cat-plugin-player は実データで動く。player は保存先を Windows の known folder から取り、`LOCALAPPDATA` の差し替えが効かない。書かれるのは普段の起動でも取り直す `patch-catalog` のファイルだけ
+
+# 画面の文字
+- 「～を押すと～できます」の操作説明や「今は～の状態です」の状態表示を、画面に文字で出すときは極力simpleにする。user承認がないなら仮として作成し最後にuserに相談する。例、「強弱比較(V)・40→80→127・500ms」ではなく「Vel」にしてtooltipに「Velocity V（このVはコマンドパレット同様のkeybinds表示のstyleで表示）」を表示。理由: 冗長な文字列は毎回だいたい邪魔になる。（`../cat-plugin-player/AGENTS.md` より）
+- tooltip には名前と keybinds（`command_palette::shortcut_hint` でコマンドパレットと同じ見た目）を書き、補足は「名前を見ても押すと何が起こるか分からない」ときだけ短く足す（`panel::noted_hint`）。名前の言い直しや、試せばすぐ分かることの説明（AI にありがちな水増しの長い文章）は書かない。例: checkbox `repeat` に「最後に弾いたフレーズを繰り返し鳴らす。弾き直すと…」は NG、`to song` に「鳴っているLoopを履歴に保存してピン留め」は名前から分からないので OK。操作にキーがあれば tooltip にそのキーを書く。理由: 水増しの文章は情報を増やさずに認知負荷だけを上げる。
+- キー割り当ては既存の help（`src/keyboard/help.rs`）・コマンドパレットと、関連する操作説明（tooltip 含む）へ反映する。常設の操作説明・状態文を増やして補わない。（`../cat-smf-editor/AGENTS.md` より）

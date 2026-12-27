@@ -1,8 +1,14 @@
 //! A new container is created only after its instrument kind is confirmed.
 use super::super::{Session, play::matches};
+use crate::i18n::t;
 use eframe::egui::{self, Key, Modifiers};
 
-const LABELS: [&str; 3] = ["Init Saw", "Drum", "Drum Kit"];
+/// The keys of the kinds listed, in the order `new_sound` counts them.
+const LABELS: [&str; 3] = [
+    "new_container_init_saw",
+    "new_container_drum",
+    "new_container_drum_kit",
+];
 
 fn confirm(s: &mut Session) {
     match s.new_sound.take() {
@@ -53,7 +59,7 @@ pub(in crate::keyboard) fn show(ctx: &egui::Context, s: &mut Session) {
     egui::Modal::new(egui::Id::unique("keyboard-new-container")).show(ctx, |ui| {
         for (i, label) in LABELS.iter().enumerate() {
             if ui
-                .selectable_label(s.new_sound == Some(i), *label)
+                .selectable_label(s.new_sound == Some(i), t(label))
                 .clicked()
             {
                 s.new_sound = Some(i);
@@ -61,10 +67,16 @@ pub(in crate::keyboard) fn show(ctx: &egui::Context, s: &mut Session) {
             }
         }
         ui.horizontal(|ui| {
-            if ui.button("Enter: Create").clicked() {
+            if ui
+                .button(format!("Enter: {}", t("new_container_create")))
+                .clicked()
+            {
                 confirm(s);
             }
-            if ui.button("Esc: Cancel").clicked() {
+            if ui
+                .button(format!("Esc: {}", t("new_container_cancel")))
+                .clicked()
+            {
                 s.new_sound = None;
             }
         });

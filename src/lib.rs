@@ -2,16 +2,15 @@ pub mod catalog;
 pub mod command_palette;
 pub mod default_kit;
 pub mod engine;
+pub mod first_instrument;
 pub mod history;
+pub mod i18n;
 #[path = "../../cat-plugin-player/shared/instrument_macros.rs"]
 pub mod instrument_macros;
-#[path = "../../cat-plugin-player/shared/japanese_font.rs"]
-mod japanese_font;
 pub mod keyboard;
 #[path = "../../cat-plugin-player/shared/native_library.rs"]
 pub mod native_library;
 pub mod pads;
-pub mod plugin_module;
 pub mod recording;
 pub mod resident;
 pub mod startup;
@@ -69,6 +68,8 @@ pub mod spectrum;
 mod spectrum_ui;
 
 #[cfg(test)]
+mod effects_native_tests;
+#[cfg(test)]
 #[path = "../../cat-plugin-player/shared/egui_frame.rs"]
 mod egui_frame;
 #[cfg(test)]
@@ -80,5 +81,5 @@ mod sound_test;
 
 /// Adds the Japanese font from the next frame, once per context.
 pub fn add_japanese_font(ctx: &eframe::egui::Context) {
-    japanese_font::add(ctx);
+    first_instrument::japanese_font::add(ctx);
 }

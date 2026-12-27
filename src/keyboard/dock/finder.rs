@@ -1,4 +1,5 @@
 //! Ctrl+Shift+F6: picks the group to fold or unfold by the name of its pane.
+use crate::i18n::{render, t};
 use eframe::egui;
 use egui_tiles::TileId;
 
@@ -32,7 +33,7 @@ impl Finder {
             });
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("pane の折りたたみを検索")
+                    .hint_text(t("dock_find_hint"))
                     .desired_width(300.0),
             );
             field.request_focus();
@@ -47,7 +48,8 @@ impl Finder {
             self.selected = (self.selected + usize::from(down)).min(rows.len().saturating_sub(1));
             for (index, (tile, name)) in rows.into_iter().enumerate() {
                 let selected = index == self.selected;
-                let row = ui.selectable_label(selected, format!("{name} の折りたたみ"));
+                let row = ui
+                    .selectable_label(selected, render("dock_find_row", &[("name", name.clone())]));
                 if row.clicked() || (selected && confirm) {
                     return Some(*tile);
                 }

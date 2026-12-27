@@ -9,7 +9,7 @@ pub(super) fn show<'a>(
     state: &mut State,
     mut reveal: bool,
 ) {
-    let font_pending = crate::japanese_font::add(ctx);
+    let font_pending = crate::first_instrument::japanese_font::add(ctx);
     let screen = ctx.content_rect();
     let style = ctx.global_style();
     let margins = egui::Frame::popup(&style).total_margin().sum().x;

@@ -4,7 +4,9 @@ use super::{
     phrase::{self, Looper},
     window::BUTTON,
 };
+use crate::{command_palette::shortcut_hint, i18n::t};
 use eframe::egui;
+use std::ops::RangeInclusive;
 
 const LED_ON: egui::Color32 = egui::Color32::from_rgb(0xff, 0x40, 0x20);
 const LED_BACK: egui::Color32 = egui::Color32::from_rgb(0x1a, 0x06, 0x04);
@@ -12,7 +14,6 @@ const WAITING: egui::Color32 = egui::Color32::from_rgb(0xe6, 0xdb, 0x74);
 const LOOPING: egui::Color32 = egui::Color32::from_rgb(0xa6, 0xe2, 0x2e);
 pub(super) const LED_SIZE: egui::Vec2 = egui::vec2(320.0, 26.0);
 const BROWSE: egui::Vec2 = egui::vec2(64.0, 26.0);
-const TO_SONG: &str = "鳴っているLoopを履歴に保存してピン留め  Ctrl+Enter";
 
 /// The arrow head on the ring at `angle` clockwise from the right, pointing clockwise.
 fn arrow(center: egui::Pos2, radius: f32, angle: f32) -> Vec<egui::Pos2> {
@@ -32,7 +33,7 @@ pub(super) fn switch(ui: &mut egui::Ui, s: &mut Session) {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(BUTTON, BUTTON), egui::Sense::click());
     let response = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Phrase loop  Ctrl+E");
+        .on_hover_ui(|ui| shortcut_hint(ui, t("keyboard_phrase_loop"), "Ctrl+E"));
     let (back, fill) = match s.sound().looper {
         Looper::Off => (egui::Color32::from_gray(75), egui::Color32::from_gray(150)),
         Looper::Waiting | Looper::Capturing { .. } => (egui::Color32::from_gray(210), WAITING),
@@ -57,12 +58,95 @@ pub(super) fn switch(ui: &mut egui::Ui, s: &mut Session) {
     }
 }
 
+/// A tooltip naming what its keys do, with `note` under it for what the name does not tell.
+pub(super) fn noted_hint(ui: &mut egui::Ui, label: &str, keys: &str, note: &str) {
+    shortcut_hint(ui, label, keys);
+    ui.label(note);
+}
+
+/// The Simple view's repeat switch.
+pub(super) fn repeat(ui: &mut egui::Ui, s: &mut Session) {
+    let mut on = s.repeat;
+    if ui
+        .checkbox(&mut on, t("keyboard_repeat"))
+        .on_hover_ui(|ui| shortcut_hint(ui, t("keyboard_repeat_tip"), "Ctrl+E"))
+        .changed()
+    {
+        super::repeat::toggle(s);
+    }
+}
+
+/// The repeat's rest as a bar; what repeats starts again with it once the drag ends.
+pub(super) fn rest(ui: &mut egui::Ui, s: &mut Session) {
+    let range = 0..=super::repeat::REST_MAX;
+    let (rest, ended) = ms_bar(ui, s.rest, range, 10, t("keyboard_repeat_rest"));
+    s.rest = rest;
+    if ended {
+        super::repeat::set_rest(s, rest);
+    }
+}
+
+const MS_BAR: egui::Vec2 = egui::vec2(120.0, 18.0);
+
+/// `ms` as a bar whose full width covers `range`; a horizontal drag moves it by `step` from where
+/// the drag started. Returns what it is now, and whether a drag that changed it ended.
+pub(super) fn ms_bar(
+    ui: &mut egui::Ui,
+    mut ms: u16,
+    range: RangeInclusive<u16>,
+    step: u16,
+    tip: &str,
+) -> (u16, bool) {
+    let (min, max) = (f32::from(*range.start()), f32::from(*range.end()));
+    let (rect, response) = ui.allocate_exact_size(MS_BAR, egui::Sense::drag());
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+        .on_hover_text(tip);
+    let id = response.id;
+    if response.drag_started() {
+        ui.data_mut(|d| d.insert_temp(id, ms));
+    }
+    let start = ui.data(|d| d.get_temp::<u16>(id));
+    let moved = ui.input(|i| {
+        let pointer = &i.pointer;
+        pointer.is_decidedly_dragging().then_some(())?;
+        Some(pointer.interact_pos()?.x - pointer.press_origin()?.x)
+    });
+    if let (true, Some(start), Some(moved)) = (response.dragged(), start, moved) {
+        let to = f32::from(start) + moved / rect.width() * (max - min);
+        let step = f32::from(step);
+        ms = ((to / step).round() * step).clamp(min, max) as u16;
+    }
+    let ended = response.drag_stopped();
+    if ended {
+        ui.data_mut(|d| d.remove::<u16>(id));
+    }
+    let p = ui.painter();
+    p.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+    let mut fill = rect;
+    fill.max.x = rect.min.x + rect.width() * (f32::from(ms) - min) / (max - min);
+    p.rect_filled(fill, 2.0, ui.visuals().selection.bg_fill);
+    p.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        format!("{ms} ms"),
+        egui::FontId::proportional(12.0),
+        ui.visuals().text_color(),
+    );
+    (ms, ended && start.is_some_and(|start| start != ms))
+}
+
 /// Keeps the repeating Loops; dim until a Loop repeats.
 pub(super) fn to_song(ui: &mut egui::Ui, s: &mut Session) {
+    let hint = |ui: &mut egui::Ui| {
+        let note = t("keyboard_to_song_note");
+        noted_hint(ui, t("keyboard_to_song_tip"), "Ctrl+Enter", note);
+    };
+    let button = egui::Button::new(t("keyboard_to_song"));
     let response = ui
-        .add_enabled(phrase::any_looping(s), egui::Button::new("to song"))
-        .on_hover_text(TO_SONG)
-        .on_disabled_hover_text(TO_SONG);
+        .add_enabled(phrase::any_looping(s), button)
+        .on_hover_ui(hint)
+        .on_disabled_hover_ui(hint);
     if response.clicked() {
         phrase::keep(s);
     }
@@ -82,7 +166,7 @@ pub(super) fn sound(ui: &mut egui::Ui, s: &mut Session) {
 /// name, and `Drums` for the drum rows, whose patches are each row's own.
 pub(super) fn name(sound: &Sound) -> String {
     if sound.drums {
-        return "Drums".into();
+        return t("keyboard_led_drums").into();
     }
     match &sound.patch.instrument {
         None => sound.patch.label().into(),
@@ -118,20 +202,15 @@ pub(super) fn patch_name(preset: &str) -> &str {
         .map_or(last, |(stem, _)| stem)
 }
 
-/// The patch on the LED, `browse` and `Effects`.
+/// The patch on the LED and `browse`.
 pub(super) fn controls(ui: &mut egui::Ui, s: &mut Session) {
     led(ui, &name(s.sound()));
-    for (label, key, browse) in [
-        ("browse", "Ctrl+T", Browse::Patch),
-        ("Effects", "Ctrl+X", Browse::Effect),
-    ] {
-        if ui
-            .add_sized(BROWSE, egui::Button::new(label))
-            .on_hover_text(key)
-            .clicked()
-        {
-            super::browse(s, browse);
-        }
+    if ui
+        .add_sized(BROWSE, egui::Button::new(t("keyboard_browse")))
+        .on_hover_text("Ctrl+T")
+        .clicked()
+    {
+        super::browse(s, Browse::Patch);
     }
 }
 

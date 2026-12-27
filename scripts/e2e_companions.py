@@ -1,7 +1,7 @@
 """The `--companions` step of e2e_keys.py: the settings and piano panes by their keys.
 
-Checks, with the keyboard window in front, from the app's `layout-auto.toml`: the keyboard is
-alone at start; Ctrl+, adds the settings pane, Ctrl+. adds, removes and adds the piano pane,
+Checks, with the keyboard window in front, from the app's `layout-auto.toml`: the layout is
+the default one at start; Ctrl+, adds the settings pane, Ctrl+. adds, removes and adds the piano pane,
 each within a second; no other OS window opens, the keyboard window stays the foreground
 window and grows to hold them. The pads are checked after this with both panes open.
 `settings_keys` then moves the key focus with F6: to the piano, where `z` sounds, and to the
@@ -17,11 +17,11 @@ import time
 from e2e_launch import (
     ROOT,
     client_size,
+    is_default,
     read_layout,
     root_views,
     user32,
     wait_for,
-    window_views,
     windows,
 )
 
@@ -80,8 +80,8 @@ def check(local, pid, keyboard, send, key_input, scancode, keyup):
         return "no layout-auto.toml was written"
     time.sleep(0.5)
     layout = read_layout(local)
-    if root_views(layout) != ["keyboard"] or window_views(layout):
-        return f"the layout at start is not the keyboard alone: {layout}"
+    if not is_default(layout):
+        return f"the layout at start is not the default one: {layout}"
     start = client_size(keyboard)
     # winit's untitled "Winit Thread Event Target" window is there from the start.
     before = set(windows(pid))

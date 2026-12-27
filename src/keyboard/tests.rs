@@ -8,6 +8,9 @@ use egui::{Key, Modifiers};
 
 const Z: Pad = Pad::Row { row: 0, column: 0 };
 const X: Pad = Pad::Row { row: 0, column: 1 };
+/// The panes of the default layout, and with the piano opened, in tree order.
+const DEFAULT: [Pane; 2] = [Pane::Chain, Pane::Keyboard];
+const WITH_PIANO: [Pane; 3] = [Pane::Chain, Pane::Keyboard, Pane::Piano];
 
 /// A key whose physical position matches its US letter, as on the measured Japanese keyboard.
 fn key(key: Key, pressed: bool, modifiers: Modifiers) -> egui::Event {
@@ -329,20 +332,31 @@ fn the_error_shows_below_the_pads() {
 }
 
 mod analysis;
+mod arpeggio;
 mod browse;
+mod chain_pane;
 mod containers;
 mod dock;
+mod dock_languages;
+mod effect_keys;
+mod effect_row;
+mod effects;
+mod errors;
 mod expression;
 mod float;
 mod fold;
+mod help;
 mod history;
 mod kit;
+mod languages;
 mod layout_file;
+mod layout_picker;
 mod macros;
 mod naming;
 mod palette;
 mod phrase;
 mod random;
+mod repeat;
 mod resume;
 mod scale;
 mod space_bar;

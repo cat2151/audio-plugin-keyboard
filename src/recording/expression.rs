@@ -4,8 +4,8 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Velocity {
-    V100,
-    V127,
+    /// Every press at this velocity, 1..=127.
+    Fixed(u8),
     /// Presses sweep 40 -> 100 over [`Velocity::STEPS`] presses, then back down.
     Range40To100,
     Range80To127,
@@ -13,31 +13,34 @@ pub enum Velocity {
 
 impl Velocity {
     pub const ALL: [Self; 4] = [
-        Self::V100,
-        Self::V127,
+        Self::Fixed(100),
+        Self::Fixed(127),
         Self::Range40To100,
         Self::Range80To127,
     ];
     /// Presses per sweep up, and then per sweep down.
     pub const STEPS: usize = 8;
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::V100 => "100",
-            Self::V127 => "127",
-            Self::Range40To100 => "40-100",
-            Self::Range80To127 => "80-127",
+            Self::Fixed(value) => value.to_string(),
+            Self::Range40To100 => "40-100".into(),
+            Self::Range80To127 => "80-127".into(),
+        }
+    }
+
+    /// The lowest and highest velocity the presses take; both the value when fixed.
+    pub fn span(self) -> (u8, u8) {
+        match self {
+            Self::Fixed(value) => (value, value),
+            Self::Range40To100 => (40, 100),
+            Self::Range80To127 => (80, 127),
         }
     }
 
     /// The velocity of the press after `presses` earlier ones.
     pub fn of_press(self, presses: usize) -> u8 {
-        let (low, high) = match self {
-            Self::V100 => return 100,
-            Self::V127 => return 127,
-            Self::Range40To100 => (40, 100),
-            Self::Range80To127 => (80, 127),
-        };
+        let (low, high) = self.span();
         let index = presses % Self::STEPS;
         let offset = ((high - low) as usize * index / (Self::STEPS - 1)) as u8;
         if (presses / Self::STEPS) % 2 == 1 {

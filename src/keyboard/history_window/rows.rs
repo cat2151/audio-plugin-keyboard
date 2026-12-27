@@ -4,16 +4,13 @@ use super::{
     Session,
     playback::{duration, position},
 };
-use crate::{history::Entry, recording};
+use crate::{history::Entry, i18n::t, recording};
 use eframe::egui;
 
 const ROLL: egui::Vec2 = egui::vec2(260.0, 30.0);
 const NOTE: egui::Color32 = egui::Color32::from_rgb(0x66, 0xd9, 0xef);
 const SOUNDING: egui::Color32 = egui::Color32::from_rgb(0xa6, 0xe2, 0x2e);
 const PLAYHEAD: egui::Color32 = egui::Color32::from_rgb(0xfd, 0x97, 0x1f);
-const LOOP: &str = "loop";
-pub(super) const PINNED: &str = "Pinned";
-const ALL: &str = "全container";
 
 /// What a click in the list asks for; rows by their index in the list.
 pub(super) enum Click {
@@ -73,13 +70,14 @@ fn dropdown(ui: &mut egui::Ui, s: &Session) -> Option<Click> {
     containers.extend(b.container.as_deref());
     containers.sort_unstable();
     containers.dedup();
+    let all = t("history_all_containers");
     let combo = egui::ComboBox::from_id_salt("history-container")
-        .selected_text(selected.clone().unwrap_or_else(|| ALL.into()))
+        .selected_text(selected.clone().unwrap_or_else(|| all.into()))
         .width(160.0)
         .show_ui(ui, |ui| {
-            let _all = ui.selectable_value(&mut selected, None, ALL);
+            let _all = ui.selectable_value(&mut selected, None, all);
             #[cfg(test)]
-            test_rect(ui, ("history-filter-option", ALL.to_owned()), _all.rect);
+            test_rect(ui, ("history-filter-option", all.to_owned()), _all.rect);
             for c in containers {
                 let _option = ui.selectable_value(&mut selected, Some(c.to_owned()), c);
                 #[cfg(test)]
@@ -127,7 +125,7 @@ pub(super) fn list(ui: &mut egui::Ui, s: &mut Session) -> Option<Click> {
         for (k, &i) in b.shown.iter().enumerate() {
             let row = &b.rows[i];
             if k == 0 && b.pinned > 0 {
-                heading(ui, PINNED);
+                heading(ui, t("history_pinned"));
             }
             if k >= b.pinned && date != Some(&row.date) {
                 date = Some(&row.date);
@@ -158,7 +156,7 @@ pub(super) fn list(ui: &mut egui::Ui, s: &mut Session) -> Option<Click> {
                 }
                 ui.label(&row.entry.container);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button(LOOP).on_hover_text("Enter")
+                    ui.button(t("history_loop")).on_hover_text("Enter")
                 })
                 .inner
             });

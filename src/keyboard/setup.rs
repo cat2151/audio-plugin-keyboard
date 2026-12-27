@@ -1,5 +1,6 @@
 //! Session settings: one value per item, changed from the settings pane or by shortcut.
 use super::{Session, dock::Pane, play::matches, sounds};
+use crate::i18n::t;
 use crate::recording::{self, Mode, Modulation, Range, Scale, Settings, Velocity};
 use eframe::egui::{Key, Modifiers};
 
@@ -24,7 +25,7 @@ pub(super) enum Item {
     Oscilloscope,
     Lissajous,
     Spectrum,
-    /// The settings' last row: back to the keyboard alone.
+    /// The settings' last row: back to the default layout.
     ResetPlaces,
 }
 
@@ -71,24 +72,25 @@ const SHORTCUTS: [(Item, Key); 11] = [
 
 impl Item {
     pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Sound => "Container",
-            Self::Range => "録音範囲",
-            Self::Measures => "小節数",
-            Self::Bpm => "BPM",
-            Self::Mode => "Mode",
-            Self::Tonic => "Tonic",
-            Self::Scale => "Scale",
-            Self::NoteBase => "Note base",
-            Self::ChordBase => "Chord base",
-            Self::Velocity => "Velocity",
-            Self::Modulation => "Modulation",
-            Self::Quantize => "Quantize",
-            Self::Oscilloscope => "オシロスコープ",
-            Self::Lissajous => "リサジュー",
-            Self::Spectrum => "スペクトラムアナライザ",
-            Self::ResetPlaces => "配置をリセット",
-        }
+        t(match self {
+            Self::Sound => "keyboard_container",
+            Self::Range => "settings_range",
+            Self::Measures => "settings_measures",
+            // A unit, the same in every language.
+            Self::Bpm => return "BPM",
+            Self::Mode => "settings_mode",
+            Self::Tonic => "settings_tonic",
+            Self::Scale => "settings_scale",
+            Self::NoteBase => "settings_note_base",
+            Self::ChordBase => "settings_chord_base",
+            Self::Velocity => "settings_velocity",
+            Self::Modulation => "settings_modulation",
+            Self::Quantize => "settings_quantize",
+            Self::Oscilloscope => "settings_oscilloscope",
+            Self::Lissajous => "settings_lissajous",
+            Self::Spectrum => "settings_spectrum",
+            Self::ResetPlaces => "settings_reset_places",
+        })
     }
     /// The pane the row opens and closes.
     pub(super) fn pane(self) -> Option<Pane> {
@@ -207,41 +209,75 @@ pub(super) fn value(s: &Session, item: Item) -> String {
     let t = s.settings();
     match item {
         Item::Sound | Item::Velocity | Item::Modulation => unreachable!("not a row"),
-        Item::Range => match t.range {
-            Range::Free => "Free".into(),
-            Range::Loop { .. } => "Loop".into(),
-        },
+        Item::Range => range_name(t.range).into(),
         Item::Measures => s.measures.to_string(),
         Item::Bpm => bpm(t.tempo).to_string(),
-        Item::Mode => t.mode.label().into(),
+        Item::Mode => mode_name(t.mode).into(),
         Item::Tonic => super::window::pitch_class(t.key().tonic).into(),
-        Item::Scale => match t.key().scale {
-            Scale::MajorPentatonic => "Major pentatonic".into(),
-            Scale::MinorPentatonic => "Minor pentatonic".into(),
-        },
+        Item::Scale => scale_name(t.key().scale).into(),
         Item::NoteBase => super::window::note_name(t.note_base),
         Item::ChordBase => super::window::note_name(t.chord_base),
-        Item::Quantize => if t.quantize { "1/16" } else { "Off" }.into(),
+        Item::Quantize => quantize_name(t.quantize).into(),
         Item::Oscilloscope | Item::Lissajous | Item::Spectrum | Item::ResetPlaces => String::new(),
     }
+}
+
+fn range_name(range: Range) -> &'static str {
+    t(match range {
+        Range::Free => "settings_free",
+        Range::Loop { .. } => "settings_loop",
+    })
+}
+
+fn scale_name(scale: Scale) -> &'static str {
+    t(match scale {
+        Scale::MajorPentatonic => "settings_major_pentatonic",
+        Scale::MinorPentatonic => "settings_minor_pentatonic",
+    })
+}
+
+fn quantize_name(quantize: bool) -> &'static str {
+    if quantize { "1/16" } else { t("settings_off") }
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    t(match mode {
+        Mode::Note => "settings_mode_note",
+        Mode::Chromatic => "settings_mode_chromatic",
+        Mode::Triad => "settings_mode_triad",
+        Mode::Seventh => "settings_mode_seventh",
+        Mode::TriadInversions => "settings_mode_triad_inversions",
+        Mode::SeventhInversions => "settings_mode_seventh_inversions",
+        // Note names.
+        Mode::Letters => return "c d e f g a b",
+    })
 }
 
 /// Both values of a two-valued item, and the index of the chosen one.
 pub(super) fn choices(s: &Session, item: Item) -> Option<([&'static str; 2], usize)> {
     let t = s.settings();
     match item {
-        Item::Range => Some((["Free", "Loop"], usize::from(t.range != Range::Free))),
+        Item::Range => Some((
+            [
+                Range::Free,
+                Range::Loop {
+                    measures: s.measures,
+                },
+            ]
+            .map(range_name),
+            usize::from(t.range != Range::Free),
+        )),
         Item::Scale => Some((
-            ["Major pentatonic", "Minor pentatonic"],
+            [Scale::MajorPentatonic, Scale::MinorPentatonic].map(scale_name),
             usize::from(t.key().scale == Scale::MinorPentatonic),
         )),
-        Item::Quantize => Some((["Off", "1/16"], usize::from(t.quantize))),
+        Item::Quantize => Some(([false, true].map(quantize_name), usize::from(t.quantize))),
         Item::Mode if s.sound().kit.is_some() => Some((
-            Mode::KIT.map(Mode::label),
+            Mode::KIT.map(mode_name),
             usize::from(t.mode == Mode::KIT[1]),
         )),
         Item::Mode if t.drums => Some((
-            Mode::DRUMS.map(Mode::label),
+            Mode::DRUMS.map(mode_name),
             usize::from(t.mode == Mode::DRUMS[1]),
         )),
         _ => None,

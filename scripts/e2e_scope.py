@@ -2,7 +2,7 @@
 them open.
 
 The exe runs with LOCALAPPDATA under target/e2e/scope (see e2e_launch.py) and writes its
-probe there.
+probe there. The keys go in once the app has settled (see e2e_keys.py).
 1. Ctrl+, opens the settings; F6 sends the keys to it, so z no longer sounds.
 2. On the settings, ↓ to the last row then ↑ (スペクトラムアナライザ) and Enter puts `spectrum`
    in `[root]`; ↑ (リサジュー) and Enter puts `lissajous` there too, and ↑ (オシロスコープ)
@@ -25,7 +25,6 @@ from e2e_keys import (
     KEYEVENTF_SCANCODE,
     LOUD,
     QUIET,
-    READY_TIMEOUT,
     SCAN_Z,
     Probe,
     bring_to_front,
@@ -173,17 +172,17 @@ def main():
     forget_workspace(LOCAL)
     PROBE.unlink(missing_ok=True)
     env = dict(os.environ, LOCALAPPDATA=str(LOCAL), AUDIO_PLUGIN_KEYBOARD_PROBE=str(PROBE))
-    process = subprocess.Popen([str(EXE)], env=env)
+    process = subprocess.Popen([str(EXE), "--lang", "ja"], env=env)
     probe = Probe(PROBE)
     try:
         hwnd = wait_window(process)
         if hwnd is None:
             print(f"FAIL: no '{TITLE}' window (exit code {process.poll()})")
             return 1
-        deadline = time.monotonic() + READY_TIMEOUT
-        while probe.pad is None and time.monotonic() < deadline:
-            probe.lines()
-            time.sleep(0.05)
+        error = probe.wait_settled()
+        if error:
+            print(f"FAIL: {error}")
+            return 1
         if not bring_to_front(hwnd):
             print("FAIL: the keyboard window did not come to the front")
             return 1

@@ -1,7 +1,7 @@
 //! The keyboard resumes where it was left: containers and settings are saved as they change
 //! and at exit, and read back at startup.
 use super::{
-    DIVISION, Session, phrase,
+    DIVISION, Session, arpeggio, phrase,
     setup::MEASURES,
     sounds::{self, Sound},
     view::View,
@@ -33,6 +33,16 @@ pub struct Status {
     /// A file without it opens as a new keyboard does.
     #[serde(default)]
     view: View,
+    /// Milliseconds of the repeat's rest; a file without it rests as a new keyboard does.
+    #[serde(default = "rest")]
+    rest: u16,
+    /// A file without it has the arpeggio of a new keyboard.
+    #[serde(default)]
+    arpeggio: arpeggio::Settings,
+}
+
+fn rest() -> u16 {
+    super::repeat::REST
 }
 
 impl Session {
@@ -63,6 +73,8 @@ impl Session {
             self.measures = t.measures;
             self.help.place = t.help;
             self.view = t.view;
+            self.rest = t.rest.min(super::repeat::REST_MAX);
+            self.arpeggio.settings = t.arpeggio.fitted();
         }
         sounds::start(self);
     }
@@ -75,6 +87,8 @@ impl Session {
             phrase_loop: self.phrase_loop,
             help: self.help.place,
             view: self.view,
+            rest: self.rest,
+            arpeggio: self.arpeggio.settings,
         }
     }
 
@@ -143,7 +157,7 @@ impl Autosave {
         }
         self.checked = Some(Instant::now());
         if let Err(error) = self.save(s) {
-            s.fail(format!("作業状態を保存できません: {error}"));
+            s.fail(crate::i18n::with_error("error_workspace_unsaved", error));
         }
     }
 

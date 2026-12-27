@@ -1,12 +1,12 @@
-//! What the containers play: the player's browsers, random patches and the default kit.
+//! What the containers play: the player's browsers and the default kit.
 use super::{Keyboard, Lane};
 use audio_plugin_keyboard::{
-    catalog::{self, Preparing},
-    chain_settings::PluginState,
+    chain_settings::{PluginState, Settings},
     default_kit,
     drum_kit::Kit,
     engine::Engine,
-    keyboard::Session,
+    i18n,
+    keyboard::{EffectEdit, Session},
     resident::{self, Link, Polled},
     resident_ipc::Open,
 };
@@ -14,7 +14,7 @@ use eframe::egui;
 
 /// Plays `slot` in the container the browser for `target` was opened on; a kit browser's
 /// `kit` goes with it.
-fn apply(
+pub(super) fn apply(
     session: &mut Session,
     engine: Option<&mut Engine>,
     lanes: &mut [Lane],
@@ -32,18 +32,30 @@ fn apply(
             (container, patch, None)
         }
     };
-    let engine = engine.ok_or("音声出力がありません")?;
+    play(session, engine, lanes, container, patch)?;
+    if let Some(kit) = kit {
+        session.set_kit(container, kit);
+    }
+    Ok(())
+}
+
+/// Plays `patch` in `container`, which keeps it once it plays.
+fn play(
+    session: &mut Session,
+    engine: Option<&mut Engine>,
+    lanes: &mut [Lane],
+    container: usize,
+    patch: Settings,
+) -> Result<(), String> {
+    let engine = engine.ok_or_else(|| i18n::t("error_no_audio"))?;
     match lanes[container] {
         Lane::Open(lane) | Lane::Drums(lane) => {
             engine.retune(lane, session.patch(container), &patch)?
         }
-        // A chain not open yet opens with the chosen patch.
+        // A chain not open yet opens with the new patch.
         Lane::Waiting | Lane::Failed => lanes[container] = Lane::Open(engine.open(&patch)?),
     }
     session.set_patch(container, patch);
-    if let Some(kit) = kit {
-        session.set_kit(container, kit);
-    }
     Ok(())
 }
 
@@ -66,7 +78,40 @@ impl Keyboard {
             .map(|link| self.resident = Some(link)),
         };
         if let Err(error) = shown {
+            self.session.browser_closed();
             self.session.fail(error);
+        }
+    }
+
+    /// Plays the change of the effects the keyboard asked for.
+    pub(super) fn edit_effects(&mut self) {
+        let Some((container, edit)) = self.session.take_effect_edit() else {
+            return;
+        };
+        let Some(patch) = self.session.edited(container, edit) else {
+            return;
+        };
+        let changed = match (edit, self.lanes[container]) {
+            (EffectEdit::Bypass(_), lane) => {
+                // A chain not open yet opens with the bypass.
+                let switched = match (lane, &self.engine) {
+                    (Lane::Open(lane), Some(engine)) => engine.set_bypass(lane, &patch),
+                    _ => Ok(()),
+                };
+                switched.map(|()| self.session.set_bypass(container, patch))
+            }
+            (EffectEdit::Remove(_) | EffectEdit::Move { .. }, _) => {
+                let (session, engine) = (&mut self.session, self.engine.as_mut());
+                play(session, engine, &mut self.lanes, container, patch).map(|()| {
+                    if let Some(link) = &mut self.resident {
+                        link.effects_moved(container);
+                    }
+                })
+            }
+        };
+        match changed {
+            Ok(()) => self.session.effects_edited(container, edit),
+            Err(error) => self.session.fail(error),
         }
     }
 
@@ -85,85 +130,15 @@ impl Keyboard {
         });
         match polled {
             Polled::Nothing => {}
-            Polled::BrowserClosed => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+            Polled::BrowserClosed => {
+                self.session.browser_closed();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
             Polled::Closed(error) => {
                 self.resident = None;
+                self.session.browser_closed();
                 self.session.fail(error);
             }
-        }
-    }
-
-    /// Prepares a random patch for the container that asked, once the catalog is read. Asking
-    /// again while one is prepared does nothing.
-    pub(super) fn random(&mut self, ctx: &egui::Context) {
-        if let Some(container) = self.session.take_random()
-            && self.preparing.is_none()
-        {
-            self.asked = Some(container);
-        }
-        let Some(container) = self.asked else {
-            return;
-        };
-        let candidate = match self.catalog.get() {
-            None => return,
-            Some(Err(error)) => Err(format!("音色のcatalogを読めません: {error}")),
-            Some(Ok(loaded)) => catalog::choose(&loaded.candidates, &mut rand::thread_rng())
-                .cloned()
-                .ok_or_else(|| "catalogの音色を鳴らせるpluginが入っていません".to_string()),
-        };
-        self.asked = None;
-        match candidate {
-            Ok(candidate) => {
-                let ctx = ctx.clone();
-                let done = move || ctx.request_repaint();
-                self.preparing = Some(Preparing::start(container, candidate, done));
-            }
-            Err(error) => self.session.fail(error),
-        }
-    }
-
-    /// Plays the random patch once it is prepared.
-    pub(super) fn poll_random(&mut self) {
-        let Some(preparing) = &self.preparing else {
-            return;
-        };
-        let Some(prepared) = preparing.poll() else {
-            return;
-        };
-        let target = Open::Patch {
-            track: preparing.container,
-        };
-        self.preparing = None;
-        let applied = prepared.and_then(|slot| {
-            let plugin_id = slot.plugin.id.clone();
-            apply(
-                &mut self.session,
-                self.engine.as_mut(),
-                &mut self.lanes,
-                target,
-                slot,
-                None,
-            )
-            .map(|()| plugin_id)
-        });
-        match applied {
-            Ok(plugin_id) => self.probe_random(&plugin_id),
-            Err(error) => self.session.fail(error),
-        }
-    }
-
-    /// Tells the probe file which plugin the random patch is of.
-    fn probe_random(&mut self, plugin_id: &str) {
-        let Some(probe) = &mut self.probe else {
-            return;
-        };
-        let plugins = match self.catalog.get() {
-            Some(Ok(loaded)) => catalog::plugins(&loaded.candidates).len(),
-            _ => 0,
-        };
-        if let Err(error) = probe.random(plugins, plugin_id) {
-            self.session.fail(format!("probe file: {error}"));
-            self.probe = None;
         }
     }
 
@@ -180,7 +155,9 @@ impl Keyboard {
             self.kit = None;
             match loaded {
                 Ok(loaded) => self.loaded_kit = Some(loaded),
-                Err(error) => self.session.fail(format!("Drum kitを作れません: {error}")),
+                Err(error) => self
+                    .session
+                    .fail(i18n::with_error("error_kit_create", error)),
             }
         }
         if self.loaded_kit.is_some() {

@@ -39,7 +39,7 @@ fn commands(s: &mut Session) -> Vec<(usize, Command)> {
         .into_iter()
         .filter_map(|(i, sent)| match sent {
             Sent::Phrase(c) => Some((i, c)),
-            Sent::Word(_) | Sent::Audition(_) => None,
+            _ => None,
         })
         .collect()
 }
@@ -176,7 +176,8 @@ fn a_second_containers_loop_starts_on_the_bar_lines_of_the_first() {
         panic!("{:?}", s.sounds[1].looper);
     };
     assert_eq!((origin - first).as_nanos() % MEASURE.as_nanos(), 0);
-    assert!(origin > s.clock.elapsed() - Duration::from_millis(100));
+    // The bar line before is a whole measure further back.
+    assert!(origin > s.clock.elapsed() - MEASURE / 2);
 }
 
 #[test]
@@ -259,6 +260,31 @@ fn the_led_stays_while_the_loop_repeats() {
     looped(&ctx, &mut s, Key::Z);
     let output = run(&ctx, &mut s, vec![], true);
     assert!(led(&output), "K5: the LED row while the Loop repeats");
-    // The vel display follows the repeat.
-    assert!(texts(&output).iter().any(|(t, _)| t == "vel  80"));
+    // vel shows the setting, not the velocity the Loop plays.
+    assert!(texts(&output).iter().any(|(t, _)| t == "vel 80-127"));
+}
+
+#[test]
+fn the_velocity_bar_shows_the_setting_while_a_loop_plays() {
+    use super::expression::{bar_lines, bar_x, velocity_bar};
+    let (ctx, mut s) = open();
+    looped(&ctx, &mut s, Key::Z);
+    // The Loop plays its 80 on; 100 is chosen for the next press.
+    run(&ctx, &mut s, ctrl(Key::V), true);
+    assert_eq!(
+        s.settings().velocity,
+        crate::recording::Velocity::Fixed(100)
+    );
+    pass(&ctx, &mut s, MEASURE / 4);
+    let output = run(&ctx, &mut s, vec![], true);
+    assert!(
+        matches!(s.sound().looper, Looper::Looping { .. }),
+        "{:?}",
+        s.sound().looper
+    );
+    let shown = texts(&output);
+    assert!(shown.iter().any(|(t, _)| t == "vel 100"), "{shown:?}");
+    assert!(!shown.iter().any(|(t, _)| t.contains("80")), "{shown:?}");
+    let bar = velocity_bar(&output);
+    assert_eq!(bar_lines(&output, bar), [bar_x(bar, 80)]);
 }

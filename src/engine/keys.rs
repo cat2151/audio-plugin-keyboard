@@ -1,5 +1,6 @@
 //! The keyboard's MIDI for one lane: the repeating phrase, key words queued by the UI thread,
 //! and CC1 and the Macro CCs on the keyboard's clock, all taken by the audio thread.
+use super::arpeggio::{Arpeggio, Block, Ticks};
 use super::phrase::{Command, Phrase};
 use crate::{
     keyboard::macros::{self, MACROS, Target},
@@ -21,6 +22,7 @@ pub struct Keys {
     phrase: Phrase,
     /// A history entry played once, beside the Loop.
     audition: Phrase,
+    pub arpeggio: Arpeggio,
     /// When the CC1 sweep started; `None` holds it at its start.
     sweep: Option<Instant>,
     modulation: Modulation,
@@ -37,6 +39,7 @@ impl Default for Keys {
             words: VecDeque::new(),
             phrase: Phrase::default(),
             audition: Phrase::default(),
+            arpeggio: Arpeggio::default(),
             sweep: None,
             modulation: Modulation::Off,
             cc1: None,
@@ -134,6 +137,22 @@ impl Keys {
             .map_or(Duration::ZERO, |z| now.saturating_duration_since(z));
         let cc1 = self.modulation.value(since);
         cc1.filter(|_| self.cc1 != cc1)
+    }
+
+    /// Writes the words of `block`'s first frame into `out` and returns how many; `ticks` gets
+    /// the arpeggio's, of which those after the first frame are not in `out`.
+    pub fn block(&mut self, block: &Block, out: &mut [u32], ticks: &mut Ticks) -> usize {
+        let released = self.arpeggio.block(block, ticks);
+        let first = ticks.first();
+        let room = out.len() - first.len();
+        let mut count = 0;
+        if let Some(word) = released {
+            out[0] = word;
+            count = 1;
+        }
+        count += self.take(block.now, &mut out[count..room]);
+        out[count..count + first.len()].copy_from_slice(first);
+        count + first.len()
     }
 
     /// Writes the phrase's words due by `now`, a changed CC1 value, the changed Macro values,

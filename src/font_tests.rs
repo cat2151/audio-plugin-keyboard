@@ -1,5 +1,5 @@
 //! The text the windows draw has glyphs once the app has added the Japanese font.
-use crate::{egui_frame::headless, japanese_font};
+use crate::{egui_frame::headless, first_instrument::japanese_font};
 use eframe::egui;
 
 #[test]

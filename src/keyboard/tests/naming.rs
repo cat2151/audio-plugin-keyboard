@@ -41,7 +41,7 @@ fn both_views_name_the_plugin_and_patch_on_the_led() {
         let output = run(&ctx, &mut s, vec![], true);
         assert_eq!(lit(&output, keyboard), ["Dexed / E.PIANO 1"], "{view:?}");
         let shown: Vec<_> = texts(&output).into_iter().map(|(t, _)| t).collect();
-        for button in ["browse", "Effects", "Rnd"] {
+        for button in ["browse", "Rnd: all"] {
             assert!(shown.iter().any(|t| t == button), "{button} in {view:?}");
         }
     }
@@ -79,22 +79,30 @@ fn a_drum_container_is_named_drums() {
 }
 
 #[test]
-fn tab_steps_the_mode_shown_on_the_top_row() {
+fn tab_steps_the_mode_shown_on_the_tab_key() {
+    use crate::keyboard::window::tab_caption;
     let (ctx, mut s) = open_simple();
+    // The caption is the text drawn under the `Tab` label, on the same key.
     let mode = |output: &egui::FullOutput| {
-        texts(output)
+        let shown = texts(output);
+        let key = shown
+            .iter()
+            .find(|(t, _)| t == "Tab")
+            .expect("the Tab key")
+            .1;
+        shown
             .into_iter()
+            .find(|(t, r)| t != "Tab" && r.left() < key.right() && r.top() > key.top())
             .map(|(t, _)| t)
-            .find(|t| t.ends_with("  Tab"))
     };
     let output = run(&ctx, &mut s, vec![], true);
     let before = mode(&output).expect("the mode");
-    assert_eq!(before, format!("{}  Tab", s.settings().mode.label()));
+    assert_eq!(before, tab_caption(s.settings().mode));
     run(&ctx, &mut s, tap(Key::Tab, Modifiers::NONE).to_vec(), true);
     let output = run(&ctx, &mut s, vec![], true);
     let after = mode(&output).expect("the mode");
     assert_ne!(after, before);
-    assert_eq!(after, format!("{}  Tab", s.settings().mode.label()));
+    assert_eq!(after, tab_caption(s.settings().mode));
 }
 
 #[test]
