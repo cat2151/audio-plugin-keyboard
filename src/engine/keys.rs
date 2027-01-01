@@ -23,6 +23,8 @@ pub struct Keys {
     /// A history entry played once, beside the Loop.
     audition: Phrase,
     pub arpeggio: Arpeggio,
+    /// The notes are different drums.
+    pub percussion: bool,
     /// When the CC1 sweep started; `None` holds it at its start.
     sweep: Option<Instant>,
     modulation: Modulation,
@@ -40,6 +42,7 @@ impl Default for Keys {
             phrase: Phrase::default(),
             audition: Phrase::default(),
             arpeggio: Arpeggio::default(),
+            percussion: false,
             sweep: None,
             modulation: Modulation::Off,
             cc1: None,

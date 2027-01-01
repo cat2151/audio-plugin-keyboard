@@ -1,3 +1,5 @@
+#[path = "../../cat-plugin-player/shared/auto_gain.rs"]
+mod auto_gain;
 pub mod catalog;
 pub mod command_palette;
 pub mod default_kit;

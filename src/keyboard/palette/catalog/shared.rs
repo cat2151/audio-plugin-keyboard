@@ -352,6 +352,14 @@ pub(super) fn commands(s: &Session, host: Host) -> Vec<Command> {
             set(Item::Quantize),
         ),
         one(
+            "toggle-avoid-tritones",
+            "cmd_toggle_avoid_tritones",
+            "トライトーン 和音 tritone chord",
+            "Ctrl+G",
+            (Key::G, CTRL),
+            set(Item::AvoidTritones),
+        ),
+        one(
             "next-mode",
             "cmd_next_mode",
             "モード 和音 mode",

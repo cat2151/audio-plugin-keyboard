@@ -259,7 +259,8 @@ fn ctrl_keys_step_the_tonic_scale_and_bases() {
     assert_eq!(s.settings().chord_base, 48);
     let events = [tap(Key::Tab, Modifiers::NONE), ctrl(Key::H)].concat();
     run(&ctx, &mut s, events, true);
-    assert_eq!(s.settings().chord_base, 50);
+    // The root above C: E flat, past the diminished D.
+    assert_eq!(s.settings().chord_base, 51);
     assert!(words(&mut s).is_empty());
 }
 

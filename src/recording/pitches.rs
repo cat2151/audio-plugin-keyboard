@@ -37,7 +37,7 @@ pub fn pitches(s: &Settings, pad: Pad) -> Vec<u8> {
                 None => vec![degree(
                     s.key().scale.steps(),
                     s.key().tonic,
-                    s.note_base,
+                    s.note_base.into(),
                     column + 5 * row,
                 )],
                 Some(tones) => chord(s, tones as i32, row, column),
@@ -52,10 +52,15 @@ pub fn pitches(s: &Settings, pad: Pad) -> Vec<u8> {
 }
 
 fn chord(s: &Settings, tones: i32, row: i32, column: i32) -> Vec<i32> {
-    let scale = s.key().scale.diatonic();
+    let (scale, tonic) = (s.key().scale.diatonic(), s.key().tonic);
+    let root = degree(&s.chord_roots(), tonic, s.chord_base.into(), column);
     let mut notes = (0..tones)
-        .map(|k| degree(scale, s.key().tonic, s.chord_base, column + 2 * k))
+        .map(|k| degree(scale, tonic, root, 2 * k))
         .collect::<Vec<_>>();
+    // The seventh a tritone from the third: a sixth in its place.
+    if !s.tritones && tones == 4 && notes[3] - notes[1] == 6 {
+        notes[3] = degree(scale, tonic, root, 5);
+    }
     if !s.mode.inversions() {
         notes.iter_mut().for_each(|p| *p += 12 * row);
     } else if row >= tones {
@@ -69,10 +74,10 @@ fn chord(s: &Settings, tones: i32, row: i32, column: i32) -> Vec<i32> {
 }
 
 /// The `offset`-th scale note counted upward from `base`.
-fn degree(steps: &[u8], tonic: u8, base: u8, offset: i32) -> i32 {
-    let above = (i32::from(base) - i32::from(tonic)).rem_euclid(12);
+fn degree(steps: &[u8], tonic: u8, base: i32, offset: i32) -> i32 {
+    let above = (base - i32::from(tonic)).rem_euclid(12);
     let start = steps.iter().rposition(|&s| i32::from(s) <= above).unwrap();
-    let root = i32::from(base) - above;
+    let root = base - above;
     let n = start as i32 + offset;
     let len = steps.len() as i32;
     root + 12 * n.div_euclid(len) + i32::from(steps[n.rem_euclid(len) as usize])

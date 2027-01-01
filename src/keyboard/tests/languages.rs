@@ -343,7 +343,7 @@ fn settings_texts() -> (Vec<String>, Vec<String>) {
 }
 
 /// The keys of the settings rows and values drawn by `settings_texts`.
-const SETTINGS: [&str; 23] = [
+const SETTINGS: [&str; 25] = [
     "settings_range",
     "settings_measures",
     "settings_mode",
@@ -351,6 +351,7 @@ const SETTINGS: [&str; 23] = [
     "settings_scale",
     "settings_note_base",
     "settings_chord_base",
+    "settings_avoid_tritones",
     "settings_quantize",
     "settings_oscilloscope",
     "settings_lissajous",
@@ -361,6 +362,7 @@ const SETTINGS: [&str; 23] = [
     "settings_major_pentatonic",
     "settings_minor_pentatonic",
     "settings_off",
+    "settings_on",
     "settings_mode_note",
     "settings_mode_chromatic",
     "settings_mode_triad",

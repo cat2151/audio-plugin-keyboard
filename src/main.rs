@@ -397,6 +397,11 @@ impl Keyboard {
             if let Some(lane) = self.lane(container) {
                 engine.modulate(lane, sweep, modulation);
             }
+            for container in 0..self.session.containers() {
+                if let Some(lane) = self.lane(container) {
+                    engine.percussion(lane, self.session.percussion(container));
+                }
+            }
         }
         self.sweep_macros();
         self.keep();

@@ -83,6 +83,7 @@ fn containers() -> Vec<Container> {
                 mode: Mode::Triad,
                 note_base: 48,
                 chord_base: 36,
+                tritones: true,
             }),
             loop_events: vec![
                 event(0, 0xb0, [1, 64]),

@@ -1,4 +1,5 @@
-//! One output stream that renders every container's chain, sums them, and adds the metronome.
+//! One output stream that renders every container's chain, brings each to the same loudness,
+//! sums them, adds the metronome, and limits the sum.
 //! The UI thread owns the chains; the audio callback holds only their processor handles.
 pub mod analysis;
 pub mod arpeggio;
@@ -12,6 +13,7 @@ pub mod probe;
 mod retune;
 pub mod spares;
 
+use crate::auto_gain::{AutoGain, Limiter};
 use crate::chain::Chain;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use keys::{Keys, Queue};
@@ -53,6 +55,9 @@ struct Lane {
     bindings: Bindings,
     /// The parameter Macros' values last taken from `queue`.
     levels: [Option<u8>; crate::keyboard::macros::MACROS],
+    /// `Keys::percussion`, last taken from `queue`.
+    percussion: bool,
+    gain: AutoGain,
     /// The code of a parameter send that failed, for the UI thread; 0 for none.
     failure: Arc<AtomicI32>,
 }
@@ -116,6 +121,8 @@ impl Engine {
         let finished = callbacks.clone();
         let mut lanes: Vec<Lane> = Vec::with_capacity(MAX_LANES);
         let mut scratch = vec![0.0f32; MAX_BLOCK_FRAMES * channels];
+        let mut played = vec![0.0f32; MAX_BLOCK_FRAMES * channels];
+        let mut limiter = Limiter::new(rate);
         let mut words = [0u32; WORDS_PER_BLOCK];
         let mut routed = [0u32; WORDS_PER_BLOCK];
         let mut ticks = arpeggio::Ticks::default();
@@ -143,6 +150,7 @@ impl Engine {
                                 if let Some(lane) = lanes.get_mut(index) {
                                     (lane.renders, lane.drums) = (renders, drums);
                                     lane.bindings = bindings;
+                                    lane.gain.forget();
                                 }
                             }
                             // The one replaced keeps its queue alive: `analyze` retires it.
@@ -168,6 +176,7 @@ impl Engine {
                             let (index, bindings) = (lane.index, &lane.bindings);
                             let count = match lane.queue.try_lock() {
                                 Ok(mut keys) => {
+                                    lane.percussion = keys.percussion;
                                     if bindings.iter().any(Option::is_some) {
                                         lane.levels = keys.parameter_levels(now, |n, level| {
                                             if let Some(probe) = &probe
@@ -198,6 +207,8 @@ impl Engine {
                                     probe.word(now, lane.index, word);
                                 }
                             }
+                            let played = &mut played[..chunk.len()];
+                            played.fill(0.0);
                             for (row, render) in lane.renders.iter_mut().enumerate() {
                                 let Some(render) = render else {
                                     continue;
@@ -222,14 +233,21 @@ impl Engine {
                                     let part = part.start * channels..part.end * channels;
                                     let scratch = &mut scratch[..part.len()];
                                     if render.process(words, scratch, channels) {
-                                        for (sum, sample) in chunk[part].iter_mut().zip(scratch) {
+                                        for (sum, sample) in played[part].iter_mut().zip(scratch) {
                                             *sum += *sample;
                                         }
                                     }
                                 }
                             }
+                            let words = words[..count].iter().copied();
+                            let words = words.chain(ticks.later().map(|(_, word)| word));
+                            lane.gain.process(played, channels, words, lane.percussion);
+                            for (sum, sample) in chunk.iter_mut().zip(played) {
+                                *sum += *sample;
+                            }
                         }
                         metronome.render(chunk, channels, rate, now);
+                        limiter.process(chunk, channels);
                         if let Some(capture) = &mut capture {
                             analysis::record(capture, chunk, channels, note_on);
                         }
@@ -279,6 +297,8 @@ impl Engine {
                 queue: queue.clone(),
                 bindings: Default::default(),
                 levels: Default::default(),
+                percussion: false,
+                gain: AutoGain::new(self.rate),
                 failure: failure.clone(),
             }))
             .map_err(|_| STOPPED)?;
@@ -373,6 +393,14 @@ impl Engine {
         }
     }
 
+    /// The notes of `lane` are different drums, whose balance its auto gain keeps; unknown lanes
+    /// ignore it.
+    pub fn percussion(&self, lane: usize, on: bool) {
+        if let Some(slot) = self.slots.get(lane) {
+            slot.queue.lock().unwrap().percussion = on;
+        }
+    }
+
     /// Call once per UI frame: plugin main-thread callbacks are delivered from here.
     /// Also collects the replaced chains the callback has let go of.
     pub fn pump(&mut self) {
@@ -389,6 +417,8 @@ impl Engine {
     }
 }
 
+#[cfg(test)]
+mod auto_gain_native_tests;
 #[cfg(test)]
 mod native_tests;
 

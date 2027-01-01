@@ -331,6 +331,11 @@ impl Session {
         self.sounds[container].drums
     }
 
+    /// The notes of `container` are different drums: rows or a kit.
+    pub fn percussion(&self, container: usize) -> bool {
+        self.drums(container) || self.sounds[container].kit.is_some()
+    }
+
     /// The container a browser selection for `target` goes to, and its chain with `slot` in
     /// place; `set_patch` keeps it once the chain plays it.
     pub fn chosen(&self, target: Open, slot: PluginState) -> Result<(usize, Patch), String> {

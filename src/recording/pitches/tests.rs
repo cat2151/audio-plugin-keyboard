@@ -98,6 +98,7 @@ fn note_mode_rows_in_a_minor_drop_notes_above_127() {
 #[test]
 fn root_position_modes_step_rows_by_octave() {
     let mut s = c_major();
+    s.tritones = true;
     s.mode = Mode::Triad;
     assert_eq!(chord(&s, 0, 0), [48, 52, 55]);
     assert_eq!(chord(&s, 0, 1), [50, 53, 57]);
@@ -114,6 +115,7 @@ fn root_position_modes_step_rows_by_octave() {
     assert_eq!(chord(&s, 3, 0), [84, 88, 91, 95]);
     // Natural minor parent scale.
     let mut a = a_minor();
+    a.tritones = true;
     a.mode = Mode::Triad;
     a.mode = Mode::Seventh;
     assert_eq!(chord(&a, 0, 0), [57, 60, 64, 67]);
@@ -124,6 +126,7 @@ fn root_position_modes_step_rows_by_octave() {
 #[test]
 fn inversion_modes_step_rows_by_inversion() {
     let mut s = c_major();
+    s.tritones = true;
     s.mode = Mode::TriadInversions;
     assert_eq!(chord(&s, 0, 0), [48, 52, 55]);
     assert_eq!(chord(&s, 0, 1), [50, 53, 57]);
@@ -138,6 +141,50 @@ fn inversion_modes_step_rows_by_inversion() {
     assert_eq!(chord(&s, 1, 0), [52, 55, 59, 60]);
     assert_eq!(chord(&s, 2, 0), [55, 59, 60, 64]);
     assert_eq!(chord(&s, 3, 0), [59, 60, 64, 67]);
+}
+
+#[test]
+fn no_chord_pad_holds_a_tritone_by_default() {
+    for scale in [Scale::MajorPentatonic, Scale::MinorPentatonic] {
+        for tonic in 0..12 {
+            let mut s = Settings::new(Key { tonic, scale }, 500_000);
+            for mode in Mode::ALL.into_iter().filter(|m| m.chord_notes().is_some()) {
+                s.mode = mode;
+                for base in 36..72 {
+                    s.chord_base = base;
+                    for row in 0..4 {
+                        for column in 0..ROW_KEYS[usize::from(row)] {
+                            let notes = chord(&s, row, column);
+                            let clash = notes
+                                .iter()
+                                .any(|a| notes.iter().any(|b| a.abs_diff(*b) % 12 == 6));
+                            assert!(!clash, "{s:?} row {row} column {column} {notes:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn without_tritones_the_dominant_is_a_sixth_and_the_diminished_root_has_no_pad() {
+    let mut s = c_major();
+    s.mode = Mode::Triad;
+    assert_eq!(chord(&s, 0, 4), [55, 59, 62]);
+    assert_eq!(chord(&s, 0, 5), [57, 60, 64]);
+    assert_eq!(chord(&s, 0, 6), [60, 64, 67]);
+    s.mode = Mode::Seventh;
+    assert_eq!(chord(&s, 0, 3), [53, 57, 60, 64]);
+    assert_eq!(chord(&s, 0, 4), [55, 59, 62, 64]);
+    assert_eq!(chord(&s, 0, 6), [60, 64, 67, 71]);
+    s.mode = Mode::SeventhInversions;
+    assert_eq!(chord(&s, 1, 4), [59, 62, 64, 67]);
+    let mut a = a_minor();
+    a.mode = Mode::Seventh;
+    assert_eq!(chord(&a, 0, 1), [60, 64, 67, 71]);
+    assert_eq!(chord(&a, 0, 5), [67, 71, 74, 76]);
+    assert_eq!(chord(&a, 0, 6), [69, 72, 76, 79]);
 }
 
 #[test]

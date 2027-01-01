@@ -109,6 +109,9 @@ pub struct Settings {
     pub modulation: Modulation,
     /// Takes and phrase loops start and end their notes on sixteenths.
     pub quantize: bool,
+    /// Chord pads also play the chords that hold a tritone.
+    #[serde(default)]
+    pub tritones: bool,
 }
 
 /// What the pads of one container play, kept per container.
@@ -117,6 +120,8 @@ pub struct Voicing {
     pub mode: Mode,
     pub note_base: u8,
     pub chord_base: u8,
+    #[serde(default)]
+    pub tritones: bool,
 }
 
 impl Settings {
@@ -125,10 +130,12 @@ impl Settings {
             mode: self.mode,
             note_base: self.note_base,
             chord_base: self.chord_base,
+            tritones: self.tritones,
         }
     }
     pub fn set_voicing(&mut self, v: Voicing) {
         (self.mode, self.note_base, self.chord_base) = (v.mode, v.note_base, v.chord_base);
+        self.tritones = v.tritones;
     }
     /// Bases start on the tonic of octave 4 (notes) and octave 3 (chords).
     pub fn new(key: Key, tempo: u32) -> Self {
@@ -144,7 +151,18 @@ impl Settings {
             velocity: Velocity::Range80To127,
             modulation: Modulation::Sweep,
             quantize: false,
+            tritones: false,
         }
+    }
+    /// Semitones above the tonic of each chord pad's root. Without tritones the root of the
+    /// diminished triad has no pad.
+    pub fn chord_roots(&self) -> Vec<u8> {
+        let scale = self.key.scale.diatonic();
+        let fifth = |i: usize| (scale[(i + 4) % scale.len()] + 12 - scale[i]) % 12;
+        (0..scale.len())
+            .filter(|&i| self.tritones || fifth(i) != 6)
+            .map(|i| scale[i])
+            .collect()
     }
     pub fn key(&self) -> Key {
         self.key

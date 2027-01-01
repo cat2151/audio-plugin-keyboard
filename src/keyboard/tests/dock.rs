@@ -255,6 +255,25 @@ fn arrows_choose_rows_and_change_values_skipping_dim_rows() {
 }
 
 #[test]
+fn ctrl_g_brings_the_tritones_back_in_the_chord_modes() {
+    let (ctx, mut s) = open();
+    let ctrl_g = || tap(Key::G, Modifiers::CTRL).to_vec();
+    // The single notes hold no tritone, so there the row and its key are out.
+    assert!(!shown(&s, Item::AvoidTritones));
+    run(&ctx, &mut s, ctrl_g(), true);
+    assert!(!s.settings().tritones);
+    s.settings_mut().mode = Mode::Seventh;
+    assert!(shown(&s, Item::AvoidTritones));
+    run(&ctx, &mut s, ctrl_g(), true);
+    assert!(s.settings().tritones);
+    // B has no pad without tritones: the base moves down to the root the `z` pad plays.
+    s.settings_mut().chord_base = 59;
+    run(&ctx, &mut s, ctrl_g(), true);
+    assert!(!s.settings().tritones);
+    assert_eq!(s.settings().chord_base, 57);
+}
+
+#[test]
 fn a_new_tonic_moves_both_bases_within_their_octave() {
     let (_, mut s) = open();
     // Range, BPM, Quantize, Mode, Tonic.

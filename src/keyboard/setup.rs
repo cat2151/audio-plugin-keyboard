@@ -18,6 +18,7 @@ pub(super) enum Item {
     Scale,
     NoteBase,
     ChordBase,
+    AvoidTritones,
     Velocity,
     Modulation,
     Quantize,
@@ -31,7 +32,7 @@ pub(super) enum Item {
 
 /// In the order of the rows, each group together; the container, velocity and modulation are
 /// chosen on the keyboard window.
-pub(super) const ITEMS: [Item; 13] = [
+pub(super) const ITEMS: [Item; 14] = [
     Item::Range,
     Item::Measures,
     Item::Bpm,
@@ -41,6 +42,7 @@ pub(super) const ITEMS: [Item; 13] = [
     Item::Scale,
     Item::NoteBase,
     Item::ChordBase,
+    Item::AvoidTritones,
     Item::Oscilloscope,
     Item::Lissajous,
     Item::Spectrum,
@@ -56,7 +58,7 @@ pub(super) enum Group {
 }
 
 /// Ctrl+key steps forward and Ctrl+Shift+key back; plain keys are pads.
-const SHORTCUTS: [(Item, Key); 11] = [
+const SHORTCUTS: [(Item, Key); 12] = [
     (Item::Sound, Key::P),
     (Item::Range, Key::R),
     (Item::Measures, Key::D),
@@ -65,6 +67,7 @@ const SHORTCUTS: [(Item, Key); 11] = [
     (Item::Scale, Key::M),
     (Item::NoteBase, Key::N),
     (Item::ChordBase, Key::H),
+    (Item::AvoidTritones, Key::G),
     (Item::Velocity, Key::V),
     (Item::Modulation, Key::W),
     (Item::Quantize, Key::Q),
@@ -83,6 +86,7 @@ impl Item {
             Self::Scale => "settings_scale",
             Self::NoteBase => "settings_note_base",
             Self::ChordBase => "settings_chord_base",
+            Self::AvoidTritones => "settings_avoid_tritones",
             Self::Velocity => "settings_velocity",
             Self::Modulation => "settings_modulation",
             Self::Quantize => "settings_quantize",
@@ -105,9 +109,12 @@ impl Item {
         match self {
             Self::Sound | Self::Velocity | Self::Modulation => unreachable!("not a row"),
             Self::Range | Self::Measures | Self::Bpm | Self::Quantize => Group::Take,
-            Self::Mode | Self::Tonic | Self::Scale | Self::NoteBase | Self::ChordBase => {
-                Group::Pitch
-            }
+            Self::Mode
+            | Self::Tonic
+            | Self::Scale
+            | Self::NoteBase
+            | Self::ChordBase
+            | Self::AvoidTritones => Group::Pitch,
             Self::Oscilloscope | Self::Lissajous | Self::Spectrum | Self::ResetPlaces => {
                 Group::Window
             }
@@ -160,7 +167,7 @@ pub(super) fn shown(s: &Session, item: Item) -> bool {
     match item {
         Item::Measures => matches!(t.range, Range::Loop { .. }),
         Item::NoteBase => !chords,
-        Item::ChordBase => chords,
+        Item::ChordBase | Item::AvoidTritones => chords,
         _ => true,
     }
 }
@@ -178,7 +185,7 @@ pub(super) fn enabled(s: &Session, item: Item) -> bool {
             Item::Range | Item::Measures | Item::Bpm => !fixed,
             // The Simple view sends no CC1, so it keeps the Full view's choice as it is.
             Item::Modulation => !fixed && s.full(),
-            Item::Tonic | Item::Scale | Item::ChordBase => pitched,
+            Item::Tonic | Item::Scale | Item::ChordBase | Item::AvoidTritones => pitched,
             Item::NoteBase => !t.drums,
             Item::Mode
             | Item::Velocity
@@ -218,6 +225,7 @@ pub(super) fn value(s: &Session, item: Item) -> String {
         Item::NoteBase => super::window::note_name(t.note_base),
         Item::ChordBase => super::window::note_name(t.chord_base),
         Item::Quantize => quantize_name(t.quantize).into(),
+        Item::AvoidTritones => avoid_name(!t.tritones).into(),
         Item::Oscilloscope | Item::Lissajous | Item::Spectrum | Item::ResetPlaces => String::new(),
     }
 }
@@ -238,6 +246,10 @@ fn scale_name(scale: Scale) -> &'static str {
 
 fn quantize_name(quantize: bool) -> &'static str {
     if quantize { "1/16" } else { t("settings_off") }
+}
+
+fn avoid_name(avoid: bool) -> &'static str {
+    t(if avoid { "settings_on" } else { "settings_off" })
 }
 
 fn mode_name(mode: Mode) -> &'static str {
@@ -272,6 +284,7 @@ pub(super) fn choices(s: &Session, item: Item) -> Option<([&'static str; 2], usi
             usize::from(t.key().scale == Scale::MinorPentatonic),
         )),
         Item::Quantize => Some(([false, true].map(quantize_name), usize::from(t.quantize))),
+        Item::AvoidTritones => Some(([false, true].map(avoid_name), usize::from(!t.tritones))),
         Item::Mode if s.sound().kit.is_some() => Some((
             Mode::KIT.map(mode_name),
             usize::from(t.mode == Mode::KIT[1]),
@@ -354,6 +367,14 @@ fn edit(t: &mut Settings, item: Item, step: i32, big: bool) {
     let key = t.key();
     match item {
         Item::Quantize => t.quantize = !t.quantize,
+        Item::AvoidTritones => {
+            t.tritones = !t.tritones;
+            // The base stays the root of the `z` chord.
+            let roots = t.chord_roots();
+            if !roots.contains(&((t.chord_base + 12 - key.tonic) % 12)) {
+                t.chord_base = neighbor(t.chord_base, key.tonic, &roots, -1, false);
+            }
+        }
         Item::Velocity => t.velocity = cycle(&Velocity::ALL, t.velocity, step),
         Item::Bpm => t.tempo = tempo(bpm(t.tempo) + step * if big { 10 } else { 1 }),
         Item::Mode => {
@@ -377,7 +398,7 @@ fn edit(t: &mut Settings, item: Item, step: i32, big: bool) {
             t.note_base = neighbor(t.note_base, key.tonic, key.scale.steps(), step, big)
         }
         Item::ChordBase => {
-            t.chord_base = neighbor(t.chord_base, key.tonic, key.scale.diatonic(), step, big)
+            t.chord_base = neighbor(t.chord_base, key.tonic, &t.chord_roots(), step, big)
         }
         _ => unreachable!("changed by `change`"),
     }
